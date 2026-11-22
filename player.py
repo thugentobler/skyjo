@@ -42,6 +42,7 @@ class Player:
             * self.grid._gain_next_player(card, next_player_grid)
         )
         # TODO: refine _gain_next_player calculation
+        # TODO: add expected dropped cards from prev_player
 
         # mask off the inactive columns
         score[:, ~self.grid.columns_active] = -np.inf
