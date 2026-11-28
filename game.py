@@ -1,11 +1,17 @@
 import glob
 import os
 from random import randint
+from enum import Enum
 
 import config
 from game_elements import Ablagestapel, Deck
 from genome import Genome
 from player import Player, UserPlayer
+
+class Phase(Enum):
+    CHOOSE_PILE = 1
+    KEEP_OR_DISCARD = 2
+    CHOOSE_POSITION = 3
 
 
 class Game:

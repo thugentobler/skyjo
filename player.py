@@ -50,18 +50,14 @@ class Player:
         row, col = np.unravel_index(np.argmax(score), score.shape)
         return int(row), int(col)
 
-    def _turn_over_decision(self) -> None:
+    def _turn_over_decision(self) -> tuple[int, int]:
         # TODO: refine the choosing of the face down position to turn up
 
         for row in range(ROWS):
             for col in range(COLS):
                 if self.grid.is_face_down_and_active(row, col):
                     self.grid.flip_card(row, col)
-                    if config.DISPLAY_GAME:
-                        print(
-                            f"Turned over card at row {row+1}, column {col+1}"
-                        )
-                    return
+                    return row, col
 
     def _draw_decision(
         self, deck: Deck, ablagestapel: Ablagestapel
@@ -116,7 +112,10 @@ class Player:
         next_player_grid: NDArray[np.float64],
     ) -> None:
         if card is None:
-            self._turn_over_decision()
+            row, col = self._turn_over_decision()
+            self.grid.flip_card(row, col)
+            if config.DISPLAY_GAME:
+                print(f"Turned over card at row {row+1}, column {col+1}")
             return
 
         row, col = self._place_decision(card, next_player_grid)

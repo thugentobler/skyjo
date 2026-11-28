@@ -1,0 +1,19 @@
+stateDiagram-v2
+    [*] --> Setup
+    Setup --> ChoosePile: Deal cards and start turn
+
+    ChoosePile --> ChoosePosition: Take discard-pile card
+    ChoosePile --> KeepOrDiscard: Draw from deck
+
+    KeepOrDiscard --> ChoosePosition: Keep card
+    KeepOrDiscard --> ChooseFaceDownCard: Discard card
+
+    ChoosePosition --> EndTurn: Replace selected card
+    ChooseFaceDownCard --> EndTurn: Reveal selected card
+
+    state turnCheck <<choice>>
+    EndTurn --> turnCheck
+    turnCheck --> ChoosePile: Next player's turn
+    turnCheck --> FinalScore: Final round complete
+
+    FinalScore --> [*]
