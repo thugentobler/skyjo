@@ -9,9 +9,19 @@ from genome import Genome
 from player import Player, UserPlayer
 
 class Phase(Enum):
+    SETUP = 0
     CHOOSE_PILE = 1
     KEEP_OR_DISCARD = 2
     CHOOSE_POSITION = 3
+    CHOOSE_FACE_DOWN_CARD = 4
+    END_TURN = 5
+    FINAL_SCORE = 6
+
+class Action(Enum):
+    DRAW_FROM_DECK = 0
+    DRAW_FROM_DISCARD = 1
+    PLACE_CARD = 2
+    DISCARD_CARD = 3
 
 
 class Game:
@@ -19,6 +29,7 @@ class Game:
         self.players = players
         self.deck = Deck()
         self.discard_pile = Ablagestapel()
+        self.current_phase = Phase.SETUP
 
         self.discard_pile.add_card(self.deck.draw_card())
 
@@ -36,6 +47,7 @@ class Game:
     def play(self) -> Player:
         while True:
             for index, player in enumerate(self.players):
+                self.current_phase = Phase.CHOOSE_PILE
                 if config.DISPLAY_GAME:
                     print(f"--- {player.name}'s turn ---")
                     print(self)
@@ -137,6 +149,15 @@ def main():
 
     game = Game(players)
     game.play()
+
+def controller():
+    while running:
+    action = visualizer.handle_events(game)  # Returns quickly, possibly None
+    if action is not None:
+        game.apply_action(action)
+
+    visualizer.draw(game)
+    clock.tick(60)
 
 
 if __name__ == "__main__":
