@@ -18,6 +18,7 @@ class Player:
     name: str
     grid: Grid
     genome: Genome
+    has_score_doubled: bool = False
     is_user: bool = False
 
     def __init__(self, name: str, genome: Genome | None = None):
@@ -141,6 +142,12 @@ class Player:
 
     def grid_view(self) -> NDArray[np.float64]:
         return self.grid._values(False)
+
+    def total_score(self) -> int:
+        score = self.grid.total_score()
+        if self.has_score_doubled:
+            score *= 2
+        return score
 
 
 class UserPlayer(Player):

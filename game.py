@@ -58,6 +58,7 @@ class Game:
                 )
 
                 if player.grid.is_full:
+                    endplayer = player
                     if config.DISPLAY_GAME:
                         print("--- Last round! ---")
                     final_players = (
@@ -79,9 +80,13 @@ class Game:
                         )
                         final_player.grid.reveal_all()
 
+                    # if the endplayer has the not the lowest score, double their score
+                    if endplayer.total_score() != min(p.total_score() for p in self.players) and endplayer.total_score() > 0:
+                        endplayer.has_score_doubled = True
+
                     # Return the player with the lowest score
                     winner = min(
-                        self.players, key=lambda p: p.grid.total_score()
+                        self.players, key=lambda p: p.total_score()
                     )
                     if config.DISPLAY_GAME:
                         print(self._final_score(winner))
@@ -141,7 +146,13 @@ def main():
         username = input().strip()
         players.append(UserPlayer(username))
     print("How many other players should participate?")
-    num_players = int(input())
+    while True:
+        print("How many other players should participate?")
+        num_players = int(input())
+        # check max players <= 8
+        if num_human_players + num_players <= 8:
+            break
+        print("Maximum number of players is 8.")
     players += [
         Player(f"Player {i+1}", load_latest_genome())
         for i in range(num_players)
