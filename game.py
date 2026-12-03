@@ -1,12 +1,14 @@
 import glob
 import os
-from random import randint
+from dataclasses import dataclass
 from enum import Enum
+from random import randint
 
 import config
 from game_elements import Ablagestapel, Deck
 from genome import Genome
 from player import Player, UserPlayer
+
 
 class Phase(Enum):
     SETUP = 0
@@ -17,6 +19,7 @@ class Phase(Enum):
     END_TURN = 5
     FINAL_SCORE = 6
 
+
 class Action(Enum):
     DRAW_FROM_DECK = 0
     DRAW_FROM_DISCARD = 1
@@ -24,7 +27,24 @@ class Action(Enum):
     DISCARD_CARD = 3
 
 
+@dataclass
+class Request:
+    player: int
+    phase: Phase
+    options: list[Action]
+
+@dataclass
+class Event:
+    phase: Phase
+    data: dict
+
+
 class Game:
+    winner: Player | None = None
+    current_player: Player | None = None
+    is_over: bool = False
+    is_final_round: bool = False
+
     def __init__(self, players: list[Player]):
         self.players = players
         self.deck = Deck()
@@ -44,8 +64,17 @@ class Game:
                 col = columns.pop(randint(0, len(columns) - 1))
                 player.grid.flip_card(row, col)
 
-    def play(self) -> Player:
-        while True:
+    def next_player(self) -> Player:
+        if self.current_player is None:
+            self.current_player = self.players[0]
+        if self.is_final_round:
+            
+        current_index = self.players.index(self.current_player)
+        self.current_player = self.players[(current_index + 1) % len(self.players)]
+        return self.current_player
+
+    def play(self) -> None:
+        while not self.is_over:
             for index, player in enumerate(self.players):
                 self.current_phase = Phase.CHOOSE_PILE
                 if config.DISPLAY_GAME:
@@ -58,6 +87,7 @@ class Game:
                 )
 
                 if player.grid.is_full:
+                    self.is_final_round = True
                     endplayer = player
                     if config.DISPLAY_GAME:
                         print("--- Last round! ---")
@@ -81,16 +111,19 @@ class Game:
                         final_player.grid.reveal_all()
 
                     # if the endplayer has the not the lowest score, double their score
-                    if endplayer.total_score() != min(p.total_score() for p in self.players) and endplayer.total_score() > 0:
+                    if (
+                        endplayer.total_score()
+                        != min(p.total_score() for p in self.players)
+                        and endplayer.total_score() > 0
+                    ):
                         endplayer.has_score_doubled = True
 
                     # Return the player with the lowest score
-                    winner = min(
-                        self.players, key=lambda p: p.total_score()
-                    )
+                    winner = min(self.players, key=lambda p: p.total_score())
                     if config.DISPLAY_GAME:
                         print(self._final_score(winner))
-                    return winner
+                    self.is_over = True
+                    self.winner = winner
 
     def __str__(self) -> str:
         # result = "-" * 10 + "\n"
@@ -160,15 +193,6 @@ def main():
 
     game = Game(players)
     game.play()
-
-def controller():
-    while running:
-    action = visualizer.handle_events(game)  # Returns quickly, possibly None
-    if action is not None:
-        game.apply_action(action)
-
-    visualizer.draw(game)
-    clock.tick(60)
 
 
 if __name__ == "__main__":
