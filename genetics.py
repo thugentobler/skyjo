@@ -2,10 +2,10 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 
-import config
-from game import Game, load_latest_genome
-from genome import Genome
-from player import BaselinePlayer, Player
+from ai import choose_ai
+from game import Game, Request
+from genome import Genome, load_latest_genome
+from player import Player
 
 
 def crossover(a: Genome, b: Genome) -> Genome:
@@ -36,9 +36,18 @@ def evaluate(
             Player(f"genome {i}", genome),
             Player(f"enemy {i-1}", enemy_genome),
         ]
-        config.DISPLAY_GAME = False
         game = Game(players=player)
-        wins += game.play() is player[0]
+        gen = game.play()
+        try:
+            msg = next(gen)
+            while True:
+                if isinstance(msg, Request):
+                    msg = gen.send(choose_ai(msg, game))
+                else:
+                    msg = next(gen)
+        except StopIteration:
+            pass
+        wins += game.winner is player[0]
     return wins / n_games
 
 

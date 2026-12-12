@@ -1,37 +1,42 @@
-import glob
-import os
+from collections.abc import Generator
 from dataclasses import dataclass
 from enum import Enum
 from random import randint
 
-import config
-from game_elements import Ablagestapel, Deck
-from genome import Genome
-from player import Player, UserPlayer
+from game_elements import Ablagestapel, Card, Deck
+from grid import COLS, ROWS
+from player import Player
 
 
 class Phase(Enum):
     SETUP = 0
     CHOOSE_PILE = 1
-    KEEP_OR_DISCARD = 2
-    CHOOSE_POSITION = 3
-    CHOOSE_FACE_DOWN_CARD = 4
-    END_TURN = 5
-    FINAL_SCORE = 6
+    CARD_DRAWN = 2
+    KEEP_OR_DISCARD = 3
+    CHOOSE_POSITION = 4
+    CHOOSE_FACE_DOWN_CARD = 5
+    LAST_ROUND = 6
+    FINAL_SCORE = 7
 
 
 class Action(Enum):
     DRAW_FROM_DECK = 0
     DRAW_FROM_DISCARD = 1
-    PLACE_CARD = 2
-    DISCARD_CARD = 3
+    KEEP = 2
+    DISCARD = 3
+
+
+Position = tuple[int, int]
+type Answer = Action | Position
 
 
 @dataclass
 class Request:
-    player: int
+    player: Player
     phase: Phase
-    options: list[Action]
+    options: list[Answer]
+    card: Card | None = None
+
 
 @dataclass
 class Event:
@@ -66,64 +71,137 @@ class Game:
 
     def next_player(self) -> Player:
         if self.current_player is None:
-            self.current_player = self.players[0]
-        if self.is_final_round:
-            
-        current_index = self.players.index(self.current_player)
-        self.current_player = self.players[(current_index + 1) % len(self.players)]
+            self.current_player = max(
+                self.players, key=lambda p: p.grid.total_score()
+            )
+
+        else:
+            current_index = self.players.index(self.current_player)
+            self.current_player = self.players[
+                (current_index + 1) % len(self.players)
+            ]
+
         return self.current_player
 
-    def play(self) -> None:
+    def play(self) -> Generator[Event | Request, Answer]:
+        """Generator: yields events and requests during the game."""
+        endplayer: Player | None = None
+
         while not self.is_over:
-            for index, player in enumerate(self.players):
-                self.current_phase = Phase.CHOOSE_PILE
-                if config.DISPLAY_GAME:
-                    print(f"--- {player.name}'s turn ---")
-                    print(self)
-                card = player.draw_card(self.deck, self.discard_pile)
-                next_player = self.players[(index + 1) % len(self.players)]
-                player.place_card(
-                    card, self.discard_pile, next_player.grid_view()
+            player = self.next_player()
+            if player is endplayer:
+                break
+
+            request = Request(
+                player=player,
+                phase=Phase.CHOOSE_PILE,
+                options=[Action.DRAW_FROM_DECK, Action.DRAW_FROM_DISCARD],
+            )
+            action = yield request
+
+            if action not in request.options:
+                raise ValueError("Invalid action")
+
+            if action == Action.DRAW_FROM_DECK:
+                card = self.deck.draw_card()
+            else:
+                card = self.discard_pile.draw_card()
+
+            yield Event(
+                phase=Phase.CARD_DRAWN,
+                data={"player": player, "card": card},
+            )
+
+            if action == Action.DRAW_FROM_DECK:
+                # Ask the player whether to keep or discard the drawn card
+                request = Request(
+                    player=player,
+                    phase=Phase.KEEP_OR_DISCARD,
+                    options=[Action.KEEP, Action.DISCARD],
+                    card=card,
+                )
+                action = yield request
+
+                if action not in request.options:
+                    raise ValueError("Invalid action")
+
+                if action == Action.DISCARD:
+                    self.discard_pile.add_card(card)
+                    card = None
+
+            if card is None:
+                request = Request(
+                    player=player,
+                    phase=Phase.CHOOSE_FACE_DOWN_CARD,
+                    options=[
+                        (row, col)
+                        for row in range(ROWS)
+                        for col in range(COLS)
+                        if player.grid.is_face_down_and_active(row, col)
+                    ],
+                )
+            else:
+                request = Request(
+                    player=player,
+                    phase=Phase.CHOOSE_POSITION,
+                    card=card,
+                    options=[
+                        (row, col)
+                        for row in range(ROWS)
+                        for col in range(COLS)
+                        if player.grid.is_active(col)
+                    ],
+                )
+            position = yield request
+
+            if (
+                not isinstance(position, tuple)
+                or position not in request.options
+            ):
+                raise ValueError("Invalid card position")
+
+            row, col = position
+            if card is None:
+                player.grid.flip_card(row, col)
+            else:
+                replaced_card = player.grid.place_card(row, col, card)
+                self.discard_pile.add_card(replaced_card)
+
+            if endplayer is None and player.grid.is_full:
+                endplayer = player
+                self.is_final_round = True
+                yield Event(
+                    phase=Phase.LAST_ROUND,
+                    data={"player": player},
                 )
 
-                if player.grid.is_full:
-                    self.is_final_round = True
-                    endplayer = player
-                    if config.DISPLAY_GAME:
-                        print("--- Last round! ---")
-                    final_players = (
-                        self.players[index + 1 :] + self.players[:index]
-                    )
+        for player in self.players:
+            player.grid.reveal_all()
 
-                    for final_player in final_players:
-                        card = final_player.draw_card(
-                            self.deck, self.discard_pile
-                        )
-                        next_player = self.players[
-                            (self.players.index(final_player) + 1)
-                            % len(self.players)
-                        ]
-                        if config.DISPLAY_GAME:
-                            print(f"--- {final_player.name}'s turn ---")
-                        final_player.place_card(
-                            card, self.discard_pile, next_player.grid_view()
-                        )
-                        final_player.grid.reveal_all()
+        assert (
+            endplayer is not None
+        ), "End player should not be None at this point"
 
-                    # if the endplayer has the not the lowest score, double their score
-                    if (
-                        endplayer.total_score()
-                        != min(p.total_score() for p in self.players)
-                        and endplayer.total_score() > 0
-                    ):
-                        endplayer.has_score_doubled = True
+        # If the endplayer has the not the lowest score, double their score
+        if (
+            endplayer.total_score()
+            != min(p.total_score() for p in self.players)
+            and endplayer.total_score() > 0
+        ):
+            endplayer.has_score_doubled = True
 
-                    # Return the player with the lowest score
-                    winner = min(self.players, key=lambda p: p.total_score())
-                    if config.DISPLAY_GAME:
-                        print(self._final_score(winner))
-                    self.is_over = True
-                    self.winner = winner
+        # Return the player with the lowest score
+        self.winner = min(self.players, key=lambda p: p.total_score())
+        self.is_over = True
+        yield Event(
+            phase=Phase.FINAL_SCORE,
+            data={
+                "winner": self.winner,
+                "final_scores": {
+                    p.name: p.total_score() for p in self.players
+                },
+            },
+        )
 
     def __str__(self) -> str:
         # result = "-" * 10 + "\n"
@@ -135,65 +213,3 @@ class Game:
             result += player.display() + "\n"
 
         return result
-
-    def _final_score(self, winner: Player) -> str:
-        result = "-" * 10 + "\n"
-        result += "Final scores:\n"
-        print(self)
-        for p in self.players:
-            result += f"{p.name}: {p.grid.total_score()}\n"
-        result += "Winner:\n"
-        result += f"{winner.name}\n"
-        return result
-
-
-def load_latest_genome(gen: int | None = None) -> Genome:
-
-    files = glob.glob("./genomes/*.json")
-    if not files:
-        return Genome()
-
-    def get_generation(file):
-        # Extract the generation number from the filename
-        import re
-
-        match = re.search(r"genome_(\d+)_", file)
-        return int(match.group(1)) if match else -1
-
-    if gen is not None:
-        files = [f for f in files if get_generation(f) == gen]
-
-    latest_file = max(files, key=get_generation)
-    genome = Genome()
-    genome.load(latest_file)
-    return genome
-
-
-def main():
-    print("Welcome to Skyjo!")
-    print("How many human players will participate?")
-    num_human_players = int(input())
-    players: list[Player] = []
-    for i in range(num_human_players):
-        print(f"Enter username for human player {i+1}:")
-        username = input().strip()
-        players.append(UserPlayer(username))
-    print("How many other players should participate?")
-    while True:
-        print("How many other players should participate?")
-        num_players = int(input())
-        # check max players <= 8
-        if num_human_players + num_players <= 8:
-            break
-        print("Maximum number of players is 8.")
-    players += [
-        Player(f"Player {i+1}", load_latest_genome())
-        for i in range(num_players)
-    ]
-
-    game = Game(players)
-    game.play()
-
-
-if __name__ == "__main__":
-    main()

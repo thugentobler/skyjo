@@ -176,6 +176,9 @@ class Grid:
     def face_down_and_active(self) -> NDArray[np.bool_]:
         return (~self._grid_face_up) * self.columns_active
 
+    def is_active(self, col: int) -> bool:
+        return bool(self._is_column_valid(col))
+
     @property
     def is_full(self) -> bool:
         return bool(self._grid_face_up.all())
