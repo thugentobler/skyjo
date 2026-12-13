@@ -3,6 +3,7 @@ import math
 import pygame
 
 from game_elements import Card
+from gui_card import GuiCard as DrawableCard
 
 
 class CardView:
@@ -43,18 +44,7 @@ class CardView:
                 ),
             )
 
-        surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
-        if show_front and self.card is not None:
-            color = pygame.Color("#" + self.card.color.value)
-            pygame.draw.rect(
-                surface, color, surface.get_rect(), border_radius=8
-            )
-            text = font.render(str(self.card.value), True, "black")
-            surface.blit(text, text.get_rect(center=surface.get_rect().center))
-        else:
-            pygame.draw.rect(
-                surface, "navy", surface.get_rect(), border_radius=8
-            )
-
-        scaled = pygame.transform.scale(surface, (width, self.rect.height))
-        screen.blit(scaled, scaled.get_rect(center=self.rect.center))
+        drawable = DrawableCard(
+            self.rect, self.card, face_up=show_front and self.card is not None
+        )
+        drawable.draw(screen, width=width)
