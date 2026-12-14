@@ -17,7 +17,6 @@ def main():
     while True:
         print("How many other players should participate?")
         num_players = int(input())
-        # check max players <= 8
         if num_human_players + num_players <= 8:
             break
         print("Maximum number of players is 8.")

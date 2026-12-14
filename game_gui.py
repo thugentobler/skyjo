@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pygame
 
+from ai import choose_ai
+from game import Game, Request
+from game import Game
 from game_elements import blue, green, light_blue, red
+from genome import load_latest_genome
+from player import Player, UserPlayer
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +19,7 @@ class ScreenState(Enum):
     AI_SETUP = auto()
     READY = auto()
     START_GAME = auto()
+    RUN = auto()
 
 
 class GameGui:
@@ -24,12 +30,14 @@ class GameGui:
             ScreenState.MENU: self.handle_menu_event,
             ScreenState.AI_SETUP: self.handle_ai_setup_event,
             ScreenState.READY: self.handle_ready_event,
+            ScreenState.RUN: self.handle_run_event,
         }
 
         self.draw_handlers = {
             ScreenState.MENU: self.draw_menu,
             ScreenState.AI_SETUP: self.draw_ai_setup,
             ScreenState.READY: self.draw_ready,
+            ScreenState.RUN: self.draw_run,
         }
 
     def run(self):
@@ -49,12 +57,15 @@ class GameGui:
         self.twoplayer = pygame.Rect(490, 450, 300, 70)
         self.quit_button = pygame.Rect(490, 550, 300, 70)
         self.continue_button = pygame.Rect(490, 450, 300, 70)
+        self.start_button = pygame.Rect(490, 450, 300, 70)
         self.back_button = pygame.Rect(490, 550, 300, 70)
         self.ai_input_box = pygame.Rect(548, 337, 132, 64)
         self.ai_increase_button = pygame.Rect(690, 337, 42, 30)
         self.ai_decrease_button = pygame.Rect(690, 371, 42, 30)
 
         self.human_players = 0
+        self.ai_players = 0
+        
         self.ai_input = ""
         self.ai_input_focused = True
         self.error = ""
@@ -73,6 +84,11 @@ class GameGui:
                             previous_state.name,
                             self.state.name,
                         )
+
+            if self.state == ScreenState.RUN:
+                self.update_game()
+
+            # for 
 
             background_path = Path(__file__).parent / "graphics/background.png"
             background = pygame.image.load(background_path).convert_alpha()
@@ -132,22 +148,89 @@ class GameGui:
                 (self.back_button, "Back"),
             ]
         if self.state == ScreenState.READY:
-            return [(self.back_button, "Back")]
+            return [(self.start_button, "Start"), (self.back_button, "Back")]
+
         return []
+
+    def update_game(self):
+        if self.game_finished:
+            return
+
+        if isinstance(self.msg, Request):
+            if not self.msg.player.is_user:
+                answer = choose_ai(self.msg, self.game)
+                self.send_answer(answer)
+            # Human request: leave self.msg unchanged and wait for input.
+        else:
+            # Store or display the game Event before advancing.
+            self.last_game_event = self.msg
+            try:
+                self.msg = next(self.gen)
+            except StopIteration:
+                self.game_finished = True
 
     def handle_ready_event(self, event: pygame.event.Event):
         self.ai_input = "0"
-        if self.ai_input and int(self.ai_input) <= 8 - self.human_players:
+        self.ai_players = 0
+        if self.ai_input and int(self.ai_input) <= 8 - self.human_players and int(self.ai_input) + self.human_players >= 2:
+            self.ai_players = int(self.ai_input)
             self.state = ScreenState.READY
             self.error = ""
         else:
-            self.error = f"Enter a number from 0 to {8 - self.human_players}."
+            self.error = f"Enter a number from 0 to {8 - self.human_players} and ensure total players >= 2."
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.back_button.collidepoint(event.pos):
                 self.state = ScreenState.AI_SETUP
                 self.ai_input_focused = True
 
+            elif self.start_button.collidepoint(event.pos):
+                self.state = ScreenState.RUN
+                players: list[Player] = []
+                players.append(UserPlayer("Player 1"))
+                players += [
+                    Player(f"AI Player {i+1}", load_latest_genome())
+                    for i in range(self.ai_players)
+                ]
+                self.game = Game(players)
+
+                self.gen = self.game.play()
+                self.msg = next(self.gen)
+
+
+    def handle_run_event(self, event: pygame.event.Event):
+        if self.game_finished or not isinstance(self.msg, Request):
+            return
+        if not self.msg.player.is_user:
+            return
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            # Your UI code maps the click to an Action or (row, col).
+            answer = self.answer_from_click(event.pos, self.msg)
+
+            if answer is not None and answer in self.msg.options:
+                self.send_answer(answer)
+
+    def send_answer(self, answer):
+        try:
+            self.msg = self.gen.send(answer)
+        except StopIteration:
+            self.game_finished = True
+
+    def answer_from_click(self, pos, request: Request):
+        # Implement your logic to map the click position to an answer.
+        # This is a placeholder implementation.
+        for option in request.options:
+            if self.option_rect(option).collidepoint(pos):
+                return option
+        return None
+
+    def option_rect(self, option):
+        # Implement your logic to get the rectangle for an option.
+        # This is a placeholder implementation.
+        return pygame.Rect(0, 0, 100, 50)
+
+        
     def handle_ai_setup_event(self, event: pygame.event.Event):
         if event.type == pygame.KEYDOWN and self.ai_input_focused:
             if event.key == pygame.K_BACKSPACE:
@@ -257,6 +340,16 @@ class GameGui:
         self.screen.blit(message, message.get_rect(center=(640, 390)))
         self.draw_common_buttons(font, self.buttons_for_state())
 
+    def draw_run(self, font):
+        # TODO: draw table background and decks of players, and deck and discardpile
+        if not isinstance(self.msg, Request):
+            return
+        # Implement your drawing logic for the run state here.
+        # This is a placeholder implementation.
+        message = font.render("Game in progress...", True, "black")
+        self.screen.blit(message, message.get_rect(center=(640, 360)))
+        self.draw_common_buttons(font, self.buttons_for_state())
+
     def draw_common_buttons(self, font, buttons):
         colors = {
             "Singleplayer": pygame.Color(f"#{blue.value}"),
@@ -282,6 +375,9 @@ class GameGui:
             text = font.render(label, True, text_color)
             text_rect = text.get_rect(center=rect.center)
             self.screen.blit(text, text_rect)
+
+    def draw_player_hand(self, font):
+        pass
 
 
 if __name__ == "__main__":
