@@ -69,6 +69,10 @@ class Game:
                 col = columns.pop(randint(0, len(columns) - 1))
                 player.grid.flip_card(row, col)
 
+    @property
+    def n_players(self) -> int:
+        return len(self.players)
+
     def next_player(self) -> Player:
         if self.current_player is None:
             self.current_player = max(

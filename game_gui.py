@@ -6,7 +6,6 @@ import pygame
 
 from ai import choose_ai
 from game import Game, Request
-from game import Game
 from game_elements import blue, green, light_blue, red
 from genome import load_latest_genome
 from player import Player, UserPlayer
@@ -56,6 +55,7 @@ class GameGui:
         self.singleplayer = pygame.Rect(490, 350, 300, 70)
         self.twoplayer = pygame.Rect(490, 450, 300, 70)
         self.quit_button = pygame.Rect(490, 550, 300, 70)
+        self.quit_button_small = pygame.Rect(1140, 20, 120, 50)
         self.continue_button = pygame.Rect(490, 450, 300, 70)
         self.start_button = pygame.Rect(490, 450, 300, 70)
         self.back_button = pygame.Rect(490, 550, 300, 70)
@@ -65,11 +65,12 @@ class GameGui:
 
         self.human_players = 0
         self.ai_players = 0
-        
+
         self.ai_input = ""
         self.ai_input_focused = True
         self.error = ""
         self.running = True
+        self.game_finished = False
         while self.running:
             for event in pygame.event.get():
                 self.log_event(event)
@@ -88,7 +89,7 @@ class GameGui:
             if self.state == ScreenState.RUN:
                 self.update_game()
 
-            # for 
+            # for
 
             background_path = Path(__file__).parent / "graphics/background.png"
             background = pygame.image.load(background_path).convert_alpha()
@@ -149,7 +150,10 @@ class GameGui:
             ]
         if self.state == ScreenState.READY:
             return [(self.start_button, "Start"), (self.back_button, "Back")]
-
+        if self.state == ScreenState.RUN:
+            return [
+                (self.quit_button_small, "Quit"),
+            ]
         return []
 
     def update_game(self):
@@ -172,7 +176,11 @@ class GameGui:
     def handle_ready_event(self, event: pygame.event.Event):
         self.ai_input = "0"
         self.ai_players = 0
-        if self.ai_input and int(self.ai_input) <= 8 - self.human_players and int(self.ai_input) + self.human_players >= 2:
+        if (
+            self.ai_input
+            and int(self.ai_input) <= 8 - self.human_players
+            and int(self.ai_input) + self.human_players >= 2
+        ):
             self.ai_players = int(self.ai_input)
             self.state = ScreenState.READY
             self.error = ""
@@ -196,7 +204,6 @@ class GameGui:
 
                 self.gen = self.game.play()
                 self.msg = next(self.gen)
-
 
     def handle_run_event(self, event: pygame.event.Event):
         if self.game_finished or not isinstance(self.msg, Request):
@@ -230,7 +237,6 @@ class GameGui:
         # This is a placeholder implementation.
         return pygame.Rect(0, 0, 100, 50)
 
-        
     def handle_ai_setup_event(self, event: pygame.event.Event):
         if event.type == pygame.KEYDOWN and self.ai_input_focused:
             if event.key == pygame.K_BACKSPACE:
@@ -344,8 +350,32 @@ class GameGui:
         # TODO: draw table background and decks of players, and deck and discardpile
         if not isinstance(self.msg, Request):
             return
+
         # Implement your drawing logic for the run state here.
         # This is a placeholder implementation.
+        table_center = self.screen.get_rect().center
+
+        # Number of players sets the table arrangement
+        if self.game.n_players <= 5:
+            # Table is round
+            self.table = pygame.Rect(0, 0, 600, 600)
+            self.table.center = table_center
+            pygame.draw.circle(
+                self.screen,
+                pygame.Color("brown"),
+                self.table.center,
+                self.table.width // 2,
+            )
+        else:
+            # Table is rectangular for more than 5 players
+            self.table = pygame.Rect(0, 0, 800, 600)
+            self.table.center = table_center
+            pygame.draw.rect(
+                self.screen,
+                pygame.Color("brown"),
+                self.table,
+            )
+
         message = font.render("Game in progress...", True, "black")
         self.screen.blit(message, message.get_rect(center=(640, 360)))
         self.draw_common_buttons(font, self.buttons_for_state())
@@ -375,6 +405,13 @@ class GameGui:
             text = font.render(label, True, text_color)
             text_rect = text.get_rect(center=rect.center)
             self.screen.blit(text, text_rect)
+
+    def draw_game(self, font):
+        if self.game_finished:
+            message = font.render("Game Over", True, "black")
+            self.screen.blit(message, message.get_rect(center=(640, 360)))
+        else:
+            self.draw_run(font)
 
     def draw_player_hand(self, font):
         pass
