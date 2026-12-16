@@ -17,6 +17,7 @@ class Phase(Enum):
     CHOOSE_FACE_DOWN_CARD = 5
     LAST_ROUND = 6
     FINAL_SCORE = 7
+    COLUMN_REMOVED = 8
 
 
 class Action(Enum):
@@ -170,6 +171,15 @@ class Game:
             else:
                 replaced_card = player.grid.place_card(row, col, card)
                 self.discard_pile.add_card(replaced_card)
+
+            if player.grid.is_column_removable(col):
+                removed_cards = player.grid.remove_column(col)
+                for removed_card in removed_cards:
+                    self.discard_pile.add_card(removed_card)
+                yield Event(
+                    phase=Phase.COLUMN_REMOVED,
+                    data={"player": player, "col": col, "cards": removed_cards},
+                )
 
             if endplayer is None and player.grid.is_full:
                 endplayer = player

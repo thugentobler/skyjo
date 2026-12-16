@@ -1,23 +1,50 @@
 # Skyjo
 
-Run the GUI with `python game_visualizer.py`. Mouse presses, keyboard presses,
+Run the GUI with `python gui_game.py`. Mouse presses, keyboard presses,
 screen changes, and window closing are logged with timestamps to the terminal.
 Mouse entries include the name of the button under the pointer, if any.
 In AI setup, type a count into the field or use the arrow buttons or arrow keys,
 then select Continue or press Enter.
+The game screen shows the face-down deck and the discard pile's top card,
+alongside their current counts. When a human draws from the deck, the drawn
+card appears enlarged with Keep and Discard buttons. The rest of the game
+screen is still a placeholder.
 
-`card.Card` draws a `game_elements.Card` using `graphics/card_template.svg`;
+`gui_card.GuiCard` draws a `game_elements.Card` using `graphics/card_template.svg`;
 its `face_up` attribute selects the SVG front or a gray back. The existing
-`CardView` uses the same artwork for its flip animation.
+`CardView` uses the same artwork for its flip animation. Cards fit within
+their supplied rectangles while retaining the template's width-to-height ratio.
 
 ```python
 import pygame
-from card import Card
+from gui_card import GuiCard, GuiGrid
 from game_elements import Card as GameCard, green
+from grid import Grid
 
-view = Card(pygame.Rect(50, 50, 135, 203), GameCard(1, green), face_up=True)
+view = GuiCard(pygame.Rect(50, 50, 135, 203), GameCard(1, green), face_up=True)
 view.draw(screen)  # screen is a pygame.Surface
+
+grid = Grid()
+grid_view = GuiGrid(pygame.Rect(50, 50, 600, 600), grid)
+grid_view.draw(screen)  # reflects revealed cards and packs active columns
 ```
+
+For an animated removal, handle the game's `Phase.COLUMN_REMOVED` event before
+advancing its generator. Pass the event's column and cards to the affected
+player's persistent `GuiGrid` and provide the discard pile's screen rectangle:
+
+```python
+grid_view.animate_removal(
+    event.data["col"], event.data["cards"], discard_rect
+)
+```
+
+Each frame, call `grid_view.update(dt)` with elapsed seconds and then
+`grid_view.draw(screen)`. Wait until `grid_view.animating` is false before
+advancing the game. The cards stack, move to the discard pile, and the
+remaining columns slide together without changing their size or spacing.
+The game has already added the removed cards to the discard pile when it
+emits the event. The current game screen does not yet use this component.
 
 Run the terminal game with `python cli.py`. Enter the number of human and AI
 players when prompted. Grid positions are entered as zero-based `row,column`

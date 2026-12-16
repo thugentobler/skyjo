@@ -36,10 +36,6 @@ class Grid:
         self._grid_cards[row, col] = card
         self.flip_card(row, col)
 
-        # Check if a column is now complete and should be removed
-        for c in range(COLS):
-            if self.is_column_removable(c):
-                self.remove_column(c)
         return return_card
 
     def flip_card(self, row: int, col: int):
@@ -76,12 +72,14 @@ class Grid:
             return False
         return not self._grid_face_up[row, col] and self.columns_active[col]
 
-    def remove_column(self, col: int):
+    def remove_column(self, col: int) -> list[Card]:
         if not self.is_column_removable(col):
             raise ValueError("Column is not removable")
 
+        cards = [cast(Card, self._grid_cards[row, col]) for row in range(ROWS)]
         self.columns_active[col] = False
         self._grid_cards[:, col] = None
+        return cards
 
     def is_column_removable(self, col: int) -> bool:
         cards = [self._grid_cards[row, col] for row in range(ROWS)]

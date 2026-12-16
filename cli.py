@@ -128,6 +128,11 @@ def print_event(event):
             print(
                 f"{event.data['player'].name} drew card: {event.data['card']}"
             )
+        case Phase.COLUMN_REMOVED:
+            print(
+                f"{event.data['player'].name} removed column "
+                f"{event.data['col']} to the discard pile."
+            )
         case Phase.LAST_ROUND:
             print("--- Last round! ---")
         case Phase.FINAL_SCORE:
