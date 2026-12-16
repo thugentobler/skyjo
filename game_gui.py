@@ -1,4 +1,5 @@
 import logging
+import math
 from enum import Enum, auto
 from pathlib import Path
 
@@ -89,14 +90,14 @@ class GameGui:
             if self.state == ScreenState.RUN:
                 self.update_game()
 
-            # for
-
+            # Draw background and title if not in game run state
             background_path = Path(__file__).parent / "graphics/background.png"
             background = pygame.image.load(background_path).convert_alpha()
             background = pygame.transform.smoothscale(background, (1280, 720))
             self.screen.fill("gray")
             self.screen.blit(background, (0, 0))
-            self.screen.blit(title, self.title_rect)
+            if self.state != ScreenState.RUN:
+                self.screen.blit(title, self.title_rect)
             self.draw_handlers[self.state](font)
 
             pygame.display.flip()
@@ -217,6 +218,9 @@ class GameGui:
 
             if answer is not None and answer in self.msg.options:
                 self.send_answer(answer)
+
+            if self.quit_button_small.collidepoint(event.pos):
+                self.running = False
 
     def send_answer(self, answer):
         try:
@@ -375,6 +379,28 @@ class GameGui:
                 pygame.Color("brown"),
                 self.table,
             )
+
+        # Draw Deck and Discard Pile
+        deck_rect = pygame.Rect(0, 0, 100, 150)
+        deck_rect.center = (640 - 150, 360)
+        pygame.draw.rect(self.screen, pygame.Color("blue"), deck_rect)
+
+        discard_rect = pygame.Rect(0, 0, 100, 150)
+        discard_rect.center = (640 + 150, 360)
+        pygame.draw.rect(self.screen, pygame.Color("red"), discard_rect)
+
+        # Draw player hands around the table
+        for i, player in enumerate(self.game.players):
+            angle = (2 * 3.14159 / self.game.n_players) * i
+            hand_center = (
+                table_center[0]
+                + int(self.table.width // 2 * 0.8 * math.cos(angle)),
+                table_center[1]
+                + int(self.table.height // 2 * 0.8 * math.sin(angle)),
+            )
+            hand_rect = pygame.Rect(0, 0, 100, 150)
+            hand_rect.center = hand_center
+            pygame.draw.rect(self.screen, pygame.Color("green"), hand_rect)
 
         message = font.render("Game in progress...", True, "black")
         self.screen.blit(message, message.get_rect(center=(640, 360)))
