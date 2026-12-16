@@ -1,4 +1,5 @@
 import math
+import random
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -13,6 +14,7 @@ from grid import COLS, ROWS, Grid
 
 _SVG = "{http://www.w3.org/2000/svg}"
 _TEMPLATE = Path(__file__).parent / "graphics" / "card_template.svg"
+_RENDER_SCALE = 3
 
 
 @lru_cache(maxsize=1)
@@ -74,12 +76,16 @@ def _front(value: int, color: str, size: tuple[int, int]) -> pygame.Surface:
 
 
 @lru_cache(maxsize=32)
-def _back(size: tuple[int, int]) -> pygame.Surface:
+def _back(size: tuple[int, int], border_width: int) -> pygame.Surface:
     surface = pygame.Surface(size, pygame.SRCALPHA)
     radius = max(1, round(min(size) * 0.07))
     pygame.draw.rect(surface, "gray", surface.get_rect(), border_radius=radius)
     pygame.draw.rect(
-        surface, "dimgray", surface.get_rect(), width=2, border_radius=radius
+        surface,
+        "dimgray",
+        surface.get_rect(),
+        width=border_width,
+        border_radius=radius,
     )
     return surface
 
@@ -94,26 +100,47 @@ class GuiCard:
         self.rect = rect
         self.card = card
         self.face_up = face_up
+        self.angle = random.uniform(-2, 2)
 
     def draw(
         self, screen: pygame.Surface, *, width: int | None = None
     ) -> None:
         size = _card_size(self.rect.size)
+        render_size = (size[0] * _RENDER_SCALE, size[1] * _RENDER_SCALE)
         if self.face_up:
             if self.card is None:
                 raise ValueError("A face-up card requires a game card")
-            surface = _front(self.card.value, self.card.color.value, size)
+            surface = _front(
+                self.card.value, self.card.color.value, render_size
+            )
         else:
-            surface = _back(size)
+            surface = _back(render_size, 2 * _RENDER_SCALE)
 
         if width is not None and width != self.rect.width:
             if width <= 0:
                 raise ValueError("Card width must be positive")
             surface = pygame.transform.scale(
                 surface,
-                (max(1, round(size[0] * width / self.rect.width)), size[1]),
+                (
+                    max(1, round(size[0] * width / self.rect.width))
+                    * _RENDER_SCALE,
+                    render_size[1],
+                ),
             )
-        screen.blit(surface, surface.get_rect(center=self.rect.center))
+        surface = surface.premul_alpha()
+        surface = pygame.transform.rotate(surface, self.angle)
+        surface = pygame.transform.smoothscale(
+            surface,
+            (
+                max(1, round(surface.get_width() / _RENDER_SCALE)),
+                max(1, round(surface.get_height() / _RENDER_SCALE)),
+            ),
+        )
+        screen.blit(
+            surface,
+            surface.get_rect(center=self.rect.center),
+            special_flags=pygame.BLEND_PREMULTIPLIED,
+        )
 
 
 @dataclass
@@ -137,11 +164,20 @@ class GuiGrid:
     ):
         self.rect = rect
         self.grid = grid
+        self._cards = [
+            [GuiCard(pygame.Rect(0, 0, 0, 0)) for _ in range(COLS)]
+            for _ in range(ROWS)
+        ]
         self._animation: _ColumnAnimation | None = None
 
     @property
     def animating(self) -> bool:
         return self._animation is not None
+
+    def card_rect(self, row: int, col: int) -> pygame.Rect:
+        if not 0 <= row < ROWS or not self.grid.is_active(col):
+            raise ValueError("Invalid or inactive grid position")
+        return self._cards[row][col].rect.copy()
 
     def animate_removal(
         self, col: int, cards: list[Card], destination: pygame.Rect
@@ -222,9 +258,11 @@ class GuiGrid:
                 )
             for row in range(ROWS):
                 card = self.grid[row, col]
-                GuiCard(
-                    card_rect(position, row), card, face_up=card is not None
-                ).draw(screen)
+                view = self._cards[row][col]
+                view.rect = card_rect(position, row)
+                view.card = card
+                view.face_up = card is not None
+                view.draw(screen)
 
         if animation is not None and animation.elapsed < (
             self.stack_time + self.discard_time
@@ -264,4 +302,8 @@ class GuiGrid:
                         * discard_progress
                     ),
                 )
-                GuiCard(current, card, face_up=True).draw(screen)
+                view = self._cards[row][animation.col]
+                view.rect = current
+                view.card = card
+                view.face_up = True
+                view.draw(screen)

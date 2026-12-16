@@ -7,13 +7,16 @@ In AI setup, type a count into the field or use the arrow buttons or arrow keys,
 then select Continue or press Enter.
 The game screen shows the face-down deck and the discard pile's top card,
 alongside their current counts. When a human draws from the deck, the drawn
-card appears enlarged with Keep and Discard buttons. The rest of the game
-screen is still a placeholder.
+card appears enlarged with Keep and Discard buttons. When choosing a card
+position, click an eligible card in the current player's grid. Select Menu to
+leave the current game and return to the main menu.
 
 `gui_card.GuiCard` draws a `game_elements.Card` using `graphics/card_template.svg`;
 its `face_up` attribute selects the SVG front or a gray back. The existing
-`CardView` uses the same artwork for its flip animation. Cards fit within
-their supplied rectangles while retaining the template's width-to-height ratio.
+`CardView` uses the same artwork for its flip animation. Cards are rendered at
+higher resolution for smoother rotation and fit their supplied rectangles
+before rotation while retaining the template's width-to-height ratio.
+`GuiGrid` retains a card view and its random angle for each grid position.
 
 ```python
 import pygame
@@ -44,7 +47,7 @@ Each frame, call `grid_view.update(dt)` with elapsed seconds and then
 advancing the game. The cards stack, move to the discard pile, and the
 remaining columns slide together without changing their size or spacing.
 The game has already added the removed cards to the discard pile when it
-emits the event. The current game screen does not yet use this component.
+emits the event. The current game screen does not yet animate removals.
 
 Run the terminal game with `python cli.py`. Enter the number of human and AI
 players when prompted. Grid positions are entered as zero-based `row,column`

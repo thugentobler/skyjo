@@ -124,7 +124,7 @@ class GuiGame:
         if self.state == ScreenState.READY:
             return [(self.start_button, "Start"), (self.back_button, "Back")]
         if self.state == ScreenState.RUN:
-            buttons = [(self.quit_button_small, "Quit")]
+            buttons = [(self.quit_button_small, "Menu")]
             if (
                 not self.game_finished
                 and isinstance(self.msg, Request)
@@ -168,6 +168,20 @@ class GuiGame:
                     for i in range(self.ai_players)
                 ]
                 self.game = Game(players)
+                self.game_finished = False
+                self.grid_views = [
+                    GuiGrid(pygame.Rect(0, 0, 150, 200), player.grid)
+                    for player in self.game.players
+                ]
+                self.deck_rect = pygame.Rect(565, 310, 50, 100)
+                self.discard_pile_rect = pygame.Rect(665, 310, 50, 100)
+                self.deck_view = GuiCard(self.deck_rect)
+                self.discard_pile_view = GuiCard(
+                    self.discard_pile_rect, face_up=True
+                )
+                self.drawn_card_view = GuiCard(
+                    pygame.Rect(565, 165, 150, 280), face_up=True
+                )
 
                 self.gen = self.game.play()
                 self.msg = next(self.gen)
@@ -190,20 +204,21 @@ class GuiGame:
                 self.game_finished = True
 
     def handle_run_event(self, event: pygame.event.Event):
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return
+        if self.quit_button_small.collidepoint(event.pos):
+            self.gen.close()
+            self.state = ScreenState.MENU
+            return
         if self.game_finished or not isinstance(self.msg, Request):
             return
         if not self.msg.player.is_user:
             return
 
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            # Your UI code maps the click to an Action or (row, col).
-            answer = self.answer_from_click(event.pos, self.msg)
+        answer = self.answer_from_click(event.pos, self.msg)
 
-            if answer is not None and answer in self.msg.options:
-                self.send_answer(answer)
-
-            if self.quit_button_small.collidepoint(event.pos):
-                self.running = False
+        if answer is not None and answer in self.msg.options:
+            self.send_answer(answer)
 
     def send_answer(self, answer):
         try:
@@ -212,19 +227,15 @@ class GuiGame:
             self.game_finished = True
 
     def answer_from_click(self, pos, request: Request) -> Answer | None:
-        # Implement your logic to map the click position to an answer.
-        # This is a placeholder implementation.
+        if not request.player.is_user:
+            return None
         for option in request.options:
-            if self.option_rect(option).collidepoint(pos):
+            if self.option_rect(option, request).collidepoint(pos):
                 return option
         return None
 
-    def option_rect(self, option: Answer) -> pygame.Rect:
-        # Implement your logic to get the rectangle for an option.
-        # This is a placeholder implementation.
-        if option is None:
-            return pygame.Rect(0, 0, 100, 50)
-        elif option == Action.DRAW_FROM_DECK:
+    def option_rect(self, option: Answer, request: Request) -> pygame.Rect:
+        if option == Action.DRAW_FROM_DECK:
             return self.deck_rect
         elif option == Action.DRAW_FROM_DISCARD:
             return self.discard_pile_rect
@@ -234,9 +245,10 @@ class GuiGame:
             return self.discard_rect
         elif isinstance(option, tuple):
             row, col = option
-            # return self.card_rect(row, col)
+            player_index = self.game.players.index(request.player)
+            return self.grid_views[player_index].card_rect(row, col)
 
-        return pygame.Rect(0, 0, 100, 50)
+        raise ValueError(f"Unknown option: {option}")
 
     def handle_ai_setup_event(self, event: pygame.event.Event):
         if event.type == pygame.KEYDOWN and self.ai_input_focused:
@@ -354,7 +366,7 @@ class GuiGame:
         table_color = pygame.Color("#a5988a")
         if self.game.n_players <= 5:
             # Table is round
-            self.table = pygame.Rect(0, 0, 600, 600)
+            self.table = pygame.Rect(0, 0, 700, 700)
             self.table.center = table_center
             pygame.draw.circle(
                 self.screen,
@@ -373,19 +385,12 @@ class GuiGame:
             )
 
         # Draw Deck and Discard Pile
-        self.deck_rect = pygame.Rect(0, 0, 50, 100)
-        self.deck_rect.center = (640 - 50, 360)
         if self.game.deck.count:
-            GuiCard(self.deck_rect).draw(self.screen)
+            self.deck_view.draw(self.screen)
 
-        self.discard_pile_rect = pygame.Rect(0, 0, 50, 100)
-        self.discard_pile_rect.center = (640 + 50, 360)
         if self.game.discard_pile.count:
-            GuiCard(
-                self.discard_pile_rect,
-                self.game.discard_pile.top_card,
-                face_up=True,
-            ).draw(self.screen)
+            self.discard_pile_view.card = self.game.discard_pile.top_card
+            self.discard_pile_view.draw(self.screen)
 
         for rect, label, count in (
             (self.deck_rect, "Deck", self.game.deck.count),
@@ -416,7 +421,8 @@ class GuiGame:
             hand_centers = [(self.table.right - 100, self.table.centery)]
             hand_centers += [
                 (
-                    self.table.left + self.table.width * i // (bottom_count + 1),
+                    self.table.left
+                    + self.table.width * i // (bottom_count + 1),
                     self.table.bottom - 105,
                 )
                 for i in range(bottom_count, 0, -1)
@@ -430,10 +436,12 @@ class GuiGame:
                 for i in range(1, top_count + 1)
             ]
 
-        for player, hand_center in zip(self.game.players, hand_centers):
-            hand_rect = pygame.Rect(0, 0, 100, 150)
+        for player, grid_view, hand_center in zip(
+            self.game.players, self.grid_views, hand_centers
+        ):
+            hand_rect = grid_view.rect
             hand_rect.center = hand_center
-            GuiGrid(hand_rect, player.grid).draw(self.screen)
+            grid_view.draw(self.screen)
             name = self.pile_font.render(player.name, True, "black")
             self.screen.blit(
                 name,
@@ -456,8 +464,8 @@ class GuiGame:
             pygame.draw.rect(
                 self.screen, "dimgray", panel, width=3, border_radius=14
             )
-            card_rect = pygame.Rect(565, 165, 150, 280)
-            GuiCard(card_rect, self.msg.card, face_up=True).draw(self.screen)
+            self.drawn_card_view.card = self.msg.card
+            self.drawn_card_view.draw(self.screen)
 
         self.draw_common_buttons(font, self.buttons_for_state())
 
@@ -468,6 +476,7 @@ class GuiGame:
             "Continue": pygame.Color(f"#{green.value}"),
             "Start": pygame.Color(f"#{green.value}"),
             "Quit": pygame.Color(f"#{red.value}").lerp("white", 0.3),
+            "Menu": pygame.Color(f"#{red.value}").lerp("white", 0.3),
             "Back": pygame.Color("lightgray"),
             "Keep": pygame.Color(f"#{green.value}"),
             "Discard": pygame.Color(f"#{red.value}").lerp("white", 0.3),
