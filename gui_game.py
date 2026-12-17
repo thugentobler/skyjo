@@ -6,7 +6,7 @@ from pathlib import Path
 import pygame
 
 from ai import choose_ai
-from game import Action, Answer, Game, Phase, Position, Request
+from game import Action, Answer, Event, Game, Phase, Request
 from game_elements import blue, green, light_blue, red
 from genome import load_latest_genome
 from gui_card import GuiCard, GuiGrid
@@ -152,39 +152,46 @@ class GuiGame:
                 self.error = f"Enter a number from 0 to {8 - self.human_players} and ensure total players >= 2."
             return
 
+        if event.type == pygame.KEYDOWN and event.key in (
+            pygame.K_RETURN,
+            pygame.K_KP_ENTER,
+        ):
+            self.start_game()
+
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.back_button.collidepoint(event.pos):
                 self.state = ScreenState.AI_SETUP
                 self.ai_input_focused = True
 
             elif self.start_button.collidepoint(event.pos):
-                self.state = ScreenState.RUN
-                players: list[Player] = [
-                    UserPlayer(f"Player {i+1}")
-                    for i in range(self.human_players)
-                ]
-                players += [
-                    Player(f"AI Player {i+1}", load_latest_genome())
-                    for i in range(self.ai_players)
-                ]
-                self.game = Game(players)
-                self.game_finished = False
-                self.grid_views = [
-                    GuiGrid(pygame.Rect(0, 0, 150, 200), player.grid)
-                    for player in self.game.players
-                ]
-                self.deck_rect = pygame.Rect(565, 310, 50, 100)
-                self.discard_pile_rect = pygame.Rect(665, 310, 50, 100)
-                self.deck_view = GuiCard(self.deck_rect)
-                self.discard_pile_view = GuiCard(
-                    self.discard_pile_rect, face_up=True
-                )
-                self.drawn_card_view = GuiCard(
-                    pygame.Rect(565, 165, 150, 280), face_up=True
-                )
+                self.start_game()
 
-                self.gen = self.game.play()
-                self.msg = next(self.gen)
+    def start_game(self):
+        self.state = ScreenState.RUN
+        players: list[Player] = [
+            UserPlayer(f"Player {i+1}") for i in range(self.human_players)
+        ]
+        players += [
+            Player(f"AI Player {i+1}", load_latest_genome())
+            for i in range(self.ai_players)
+        ]
+        self.game = Game(players)
+        self.game_finished = False
+
+        self.grid_views = [
+            GuiGrid(pygame.Rect(0, 0, 200, 240), player.grid)
+            for player in self.game.players
+        ]
+        self.deck_rect = pygame.Rect(565, 300, 80, 100)
+        self.discard_pile_rect = pygame.Rect(665, 300, 80, 100)
+        self.deck_view = GuiCard(self.deck_rect)
+        self.discard_pile_view = GuiCard(self.discard_pile_rect, face_up=True)
+        self.drawn_card_view = GuiCard(
+            pygame.Rect(550, 165, 180, 280), face_up=True
+        )
+
+        self.gen = self.game.play()
+        self.msg = next(self.gen)
 
     def update_game(self):
         if self.game_finished:
@@ -195,8 +202,9 @@ class GuiGame:
                 answer = choose_ai(self.msg, self.game)
                 self.send_answer(answer)
             # Human request: leave self.msg unchanged and wait for input.
+        elif self.msg.phase == Phase.FINAL_SCORE:
+            self.game_finished = True
         else:
-            # Store or display the game Event before advancing.
             self.last_game_event = self.msg
             try:
                 self.msg = next(self.gen)
@@ -358,31 +366,49 @@ class GuiGame:
         self.draw_common_buttons(font, self.buttons_for_state())
 
     def draw_run(self, font):
+        if isinstance(self.msg, Event) and self.msg.phase == Phase.FINAL_SCORE:
+            self.draw_final_scores(font, self.msg)
+            self.draw_common_buttons(font, self.buttons_for_state())
+            return
+
         # Implement your drawing logic for the run state here.
         # This is a placeholder implementation.
         table_center = self.screen.get_rect().center
 
         # Number of players sets the table arrangement
-        table_color = pygame.Color("#a5988a")
+        # table_color = pygame.Color("#b48c60")
         if self.game.n_players <= 5:
             # Table is round
             self.table = pygame.Rect(0, 0, 700, 700)
             self.table.center = table_center
-            pygame.draw.circle(
-                self.screen,
-                table_color,
-                self.table.center,
-                self.table.width // 2,
-            )
+            # pygame.draw.circle(
+            #     self.screen,
+            #     table_color,
+            #     self.table.center,
+            #     self.table.width // 2,
+            # )
+            # pygame.draw.circle(
+            #     self.screen,
+            #     table_color.lerp("black", 0.35),
+            #     self.table.center,
+            #     self.table.width // 2,
+            #     width=3,
+            # )
         else:
             # Table is rectangular for more than 5 players
-            self.table = pygame.Rect(0, 0, 800, 600)
+            self.table = pygame.Rect(0, 0, 1100, 700)
             self.table.center = table_center
-            pygame.draw.rect(
-                self.screen,
-                table_color,
-                self.table,
-            )
+            # pygame.draw.rect(
+            #     self.screen,
+            #     table_color,
+            #     self.table,
+            # )
+            # pygame.draw.rect(
+            #     self.screen,
+            #     table_color.lerp("black", 0.35),
+            #     self.table,
+            #     width=3,
+            # )
 
         # Draw Deck and Discard Pile
         if self.game.deck.count:
@@ -396,9 +422,9 @@ class GuiGame:
             (self.deck_rect, "Deck", self.game.deck.count),
             (self.discard_pile_rect, "Discard", self.game.discard_pile.count),
         ):
-            text = self.pile_font.render(f"{label}: {count}", True, "white")
+            text = self.pile_font.render(f"{label}: {count}", True, "black")
             self.screen.blit(
-                text, text.get_rect(midtop=(rect.centerx, rect.bottom))
+                text, text.get_rect(midtop=(rect.centerx, rect.bottom + 10))
             )
 
         # Draw player hands around the table
@@ -418,20 +444,20 @@ class GuiGame:
         else:
             top_count = (self.game.n_players - 2) // 2
             bottom_count = self.game.n_players - 2 - top_count
-            hand_centers = [(self.table.right - 100, self.table.centery)]
+            hand_centers = [(self.table.right - 50, self.table.centery)]
             hand_centers += [
                 (
                     self.table.left
                     + self.table.width * i // (bottom_count + 1),
-                    self.table.bottom - 105,
+                    self.table.bottom - 95,
                 )
                 for i in range(bottom_count, 0, -1)
             ]
-            hand_centers.append((self.table.left + 100, self.table.centery))
+            hand_centers.append((self.table.left + 50, self.table.centery))
             hand_centers += [
                 (
                     self.table.left + self.table.width * i // (top_count + 1),
-                    self.table.top + 105,
+                    self.table.top + 135,
                 )
                 for i in range(1, top_count + 1)
             ]
@@ -467,7 +493,42 @@ class GuiGame:
             self.drawn_card_view.card = self.msg.card
             self.drawn_card_view.draw(self.screen)
 
+        if self.game.is_final_round:
+            message = font.render("Last round!", True, "black")
+            self.screen.blit(message, message.get_rect(center=(640, 40)))
+
         self.draw_common_buttons(font, self.buttons_for_state())
+
+    def draw_final_scores(self, font, event: Event):
+        panel = pygame.Rect(400, 100, 480, 520)
+        pygame.draw.rect(self.screen, "lightgray", panel, border_radius=14)
+        pygame.draw.rect(
+            self.screen, "dimgray", panel, width=3, border_radius=14
+        )
+
+        title = font.render("Final scores", True, "black")
+        self.screen.blit(title, title.get_rect(center=(640, 145)))
+
+        table_font = pygame.font.Font(None, 36)
+        rows = [("Player", "Score")]
+        rows.extend(
+            (name, str(score))
+            for name, score in event.data["final_scores"].items()
+        )
+        for index, (name, score) in enumerate(rows):
+            row = pygame.Rect(430, 190 + index * 40, 420, 40)
+            pygame.draw.rect(self.screen, "dimgray", row, width=1)
+            pygame.draw.line(
+                self.screen, "dimgray", (720, row.top), (720, row.bottom)
+            )
+            player_text = table_font.render(name, True, "black")
+            score_text = table_font.render(score, True, "black")
+            self.screen.blit(
+                player_text, player_text.get_rect(midleft=(440, row.centery))
+            )
+            self.screen.blit(
+                score_text, score_text.get_rect(center=(785, row.centery))
+            )
 
     def draw_common_buttons(self, font, buttons):
         colors = {
