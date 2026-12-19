@@ -1,5 +1,21 @@
 # Skyjo
 
+## Build the Windows GUI
+
+Install the project dependencies and PyInstaller, then run the build script
+from PowerShell:
+
+```powershell
+uv sync
+uv pip install --python .venv\Scripts\python.exe pyinstaller
+.\build-gui.ps1
+```
+
+The result is `dist\Skyjo\Skyjo.exe`. Distribute the entire `dist\Skyjo`
+folder: it includes the game, graphics, and the contents of `genomes`.
+Genome JSON files are ignored by Git, so they must be present locally before
+building. The executable opens a console for the existing game logs.
+
 Run the GUI with `python gui_game.py`. Mouse presses, keyboard presses,
 screen changes, and window closing are logged with timestamps to the terminal.
 Mouse entries include the name of the button under the pointer, if any.
