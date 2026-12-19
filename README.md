@@ -14,10 +14,13 @@ uv pip install --python .venv\Scripts\python.exe pyinstaller
 The result is `dist\Skyjo\Skyjo.exe`. Distribute the entire `dist\Skyjo`
 folder: it includes the game, graphics, and the contents of `genomes`.
 Genome JSON files are ignored by Git, so they must be present locally before
-building. The executable opens a console for the existing game logs.
+building. The executable starts without a console, so terminal logs are not
+visible.
 
-Run the GUI with `python gui_game.py`. Mouse presses, keyboard presses,
-screen changes, and window closing are logged with timestamps to the terminal.
+Run the GUI with `python gui_game.py`. Pass `--debug` to skip the delays before
+and after AI actions: `python gui_game.py --debug`. Mouse presses, keyboard
+presses, screen changes, and window closing are logged with timestamps to the
+terminal.
 Mouse entries include the name of the button under the pointer, if any.
 In AI setup, type a count into the field or use the arrow buttons or arrow keys,
 then select Continue or press Enter.
@@ -27,9 +30,16 @@ card appears enlarged with Keep and Discard buttons. When choosing a card
 position, click an eligible card in the current player's grid. Select Menu to
 leave the current game and return to the main menu. The status panel in the
 upper-left corner shows whose turn it is and what to do next.
+To change the interface font, set `UI_FONT_PATH` near the top of `gui_game.py`
+to a font file, for example `r"C:\Windows\Fonts\arial.ttf"`. Optionally set
+`UI_BOLD_FONT_PATH` to its bold font file; the scoreboard uses the regular file
+for bold text if no bold file is specified. With `None`, pygame and pygame_gui
+use their respective default fonts. Font sizes are configured alongside these
+settings and in `SCORE_THEME` for the scoreboard.
 AI turns pause to show each choice, highlight its target, and display the drawn
 card. Matching AI columns animate as they move to the discard pile.
 After each round, the scoreboard shows the round scores and cumulative totals.
+The GUI uses `pygame_gui` with pygame-ce for the scoreboard.
 Choose Next game to continue with the same players or Start again to return to
 the title page. The match ends when any player's total reaches 100 or more;
 the lowest cumulative score wins (ties share the win).

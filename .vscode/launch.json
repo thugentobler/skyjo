@@ -5,6 +5,13 @@
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/cli.py"
+        },
+        {
+            "name": "Launch Debug",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/gui_game.py",
+            "args": ["--debug"]
         }
     ]
 }

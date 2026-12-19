@@ -14,6 +14,7 @@ from grid import COLS, ROWS, Grid
 
 _SVG = "{http://www.w3.org/2000/svg}"
 _TEMPLATE = Path(__file__).parent / "graphics" / "card_template.svg"
+_BACK_TEMPLATE = Path(__file__).parent / "graphics" / "card_back.svg"
 _RENDER_SCALE = 3
 
 
@@ -70,24 +71,17 @@ def _front(value: int, color: str, size: tuple[int, int]) -> pygame.Surface:
         use.set("font-size", "210" if two_digits else "300")
         use.set("y", "416" if two_digits else "450")
 
-    svg = ElementTree.tostring(root, encoding="unicode")
+    return _render(ElementTree.tostring(root, encoding="unicode"), size)
+
+
+def _render(svg: str, size: tuple[int, int]) -> pygame.Surface:
     png = resvg_py.svg_to_bytes(svg_string=svg, width=size[0], height=size[1])
     return pygame.image.load(BytesIO(png), "card.png")
 
 
 @lru_cache(maxsize=32)
-def _back(size: tuple[int, int], border_width: int) -> pygame.Surface:
-    surface = pygame.Surface(size, pygame.SRCALPHA)
-    radius = max(1, round(min(size) * 0.07))
-    pygame.draw.rect(surface, "gray", surface.get_rect(), border_radius=radius)
-    pygame.draw.rect(
-        surface,
-        "dimgray",
-        surface.get_rect(),
-        width=border_width,
-        border_radius=radius,
-    )
-    return surface
+def _back(size: tuple[int, int]) -> pygame.Surface:
+    return _render(_BACK_TEMPLATE.read_text(encoding="utf-8"), size)
 
 
 class GuiCard:
@@ -102,6 +96,29 @@ class GuiCard:
         self.face_up = face_up
         self.angle = random.uniform(-2, 2)
 
+    def draw_stack(self, screen: pygame.Surface, depth: int) -> None:
+        size = _card_size(self.rect.size)
+        surface = pygame.Surface(size, pygame.SRCALPHA)
+        radius = max(1, round(min(size) * 0.07))
+        pygame.draw.rect(
+            surface, (160, 160, 160), surface.get_rect(), border_radius=radius
+        )
+        pygame.draw.rect(
+            surface,
+            (100, 100, 100),
+            surface.get_rect(),
+            width=1,
+            border_radius=radius,
+        )
+        surface = pygame.transform.rotate(surface, self.angle)
+        for offset in range(depth, 0, -2):
+            screen.blit(
+                surface,
+                surface.get_rect(
+                    center=self.rect.move(offset // 2, offset).center
+                ),
+            )
+
     def draw(
         self, screen: pygame.Surface, *, width: int | None = None
     ) -> None:
@@ -114,7 +131,7 @@ class GuiCard:
                 self.card.value, self.card.color.value, render_size
             )
         else:
-            surface = _back(render_size, 2 * _RENDER_SCALE)
+            surface = _back(render_size)
 
         if width is not None and width != self.rect.width:
             if width <= 0:

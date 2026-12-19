@@ -1,24 +1,62 @@
+import argparse
 import logging
 import math
 from enum import Enum, auto
 from pathlib import Path
 
 import pygame
+import pygame_gui
 
 from ai import choose_ai
 from game import Action, Answer, Event, Match, Phase, Request
-from game_elements import blue, green, light_blue, red
+from game_elements import CARD_DISTRIBUTION, blue, green, light_blue, red
 from genome import load_latest_genome
 from gui_card import GuiCard, GuiGrid
 from player import Player, UserPlayer
 
 logger = logging.getLogger(__name__)
 
+UI_FONT_PATH = None
+UI_BOLD_FONT_PATH = None
+UI_FONT_SIZE = 48
+GAME_INFO_FONT_SIZE = 24
+STATUS_BODY_FONT_SIZE = 24
+STATUS_TITLE_FONT_SIZE = 32
+SCORE_FONT_NAME = "skyjo" if UI_FONT_PATH else "noto_sans"
+TOTAL_CARDS = sum(CARD_DISTRIBUTION.values())
+
+SCORE_THEME = {
+    "#score_title": {
+        "colours": {"normal_text": "#252525", "dark_bg": "#00000000"},
+        "font": {"name": SCORE_FONT_NAME, "size": "34", "bold": "1"},
+    },
+    "#score_header": {
+        "colours": {"normal_text": "#fafafa", "dark_bg": "#424242"},
+        "font": {"name": SCORE_FONT_NAME, "size": "21", "bold": "1"},
+    },
+    "#score_round": {
+        "colours": {"normal_text": "#333333", "dark_bg": "#f5f5f5"},
+        "font": {"name": SCORE_FONT_NAME, "size": "19"},
+    },
+    "#score_total": {
+        "colours": {"normal_text": "#252525", "dark_bg": "#e0e0e0"},
+        "font": {"name": SCORE_FONT_NAME, "size": "19", "bold": "1"},
+    },
+    "#score_winner": {
+        "colours": {"normal_text": f"#{red.value}", "dark_bg": "#00000000"},
+        "font": {"name": SCORE_FONT_NAME, "size": "34", "bold": "1"},
+    },
+}
+if UI_FONT_PATH:
+    for score_style in SCORE_THEME.values():
+        score_style["font"]["regular_path"] = UI_FONT_PATH
+        if UI_BOLD_FONT_PATH:
+            score_style["font"]["bold_path"] = UI_BOLD_FONT_PATH
+
 
 class ScreenState(Enum):
     MENU = auto()
     AI_SETUP = auto()
-    READY = auto()
     START_GAME = auto()
     RUN = auto()
 
@@ -27,20 +65,22 @@ class GuiGame:
     ai_choice_ms = 1500
     ai_result_ms = 1000
 
-    def __init__(self):
+    def __init__(self, debug: bool = False):
+        if debug:
+            self.ai_choice_ms = 0
+            self.ai_result_ms = 0
+
         self.state = ScreenState.MENU
 
         self.event_handlers = {
             ScreenState.MENU: self.handle_menu_event,
             ScreenState.AI_SETUP: self.handle_ai_setup_event,
-            ScreenState.READY: self.handle_ready_event,
             ScreenState.RUN: self.handle_run_event,
         }
 
         self.draw_handlers = {
             ScreenState.MENU: self.draw_menu,
             ScreenState.AI_SETUP: self.draw_ai_setup,
-            ScreenState.READY: self.draw_ready,
             ScreenState.RUN: self.draw_run,
         }
 
@@ -49,6 +89,9 @@ class GuiGame:
         pygame.init()
         self.screen = pygame.display.set_mode((1280, 720))
         self.clock = pygame.time.Clock()
+        self.score_ui = pygame_gui.UIManager(
+            (1280, 720), SCORE_THEME, enable_live_theme_updates=False
+        )
 
         # Load once, rather than loading the image every frame.
         background_path = Path(__file__).parent / "graphics/logo.png"
@@ -56,14 +99,19 @@ class GuiGame:
         title = pygame.transform.smoothscale(title, (500, 180))
         self.title_rect = title.get_rect(center=(640, 180))
 
-        font = pygame.font.Font(None, 48)
-        self.pile_font = pygame.font.Font(None, 24)
+        font = pygame.font.Font(UI_FONT_PATH, UI_FONT_SIZE)
+        self.game_info_font = pygame.font.Font(UI_FONT_PATH, GAME_INFO_FONT_SIZE)
+        self.status_body_font = pygame.font.Font(UI_FONT_PATH, STATUS_BODY_FONT_SIZE)
+        self.status_title_font = pygame.font.Font(
+            UI_BOLD_FONT_PATH or UI_FONT_PATH, STATUS_TITLE_FONT_SIZE
+        )
+        if not UI_BOLD_FONT_PATH:
+            self.status_title_font.set_bold(True)
         self.singleplayer = pygame.Rect(490, 350, 300, 70)
         self.twoplayer = pygame.Rect(490, 450, 300, 70)
         self.quit_button = pygame.Rect(490, 550, 300, 70)
         self.quit_button_small = pygame.Rect(1140, 20, 120, 50)
         self.continue_button = pygame.Rect(490, 450, 300, 70)
-        self.start_button = pygame.Rect(490, 450, 300, 70)
         self.back_button = pygame.Rect(490, 550, 300, 70)
         self.ai_input_box = pygame.Rect(548, 337, 132, 64)
         self.ai_increase_button = pygame.Rect(690, 337, 42, 30)
@@ -123,11 +171,9 @@ class GuiGame:
             ]
         if self.state == ScreenState.AI_SETUP:
             return [
-                (self.continue_button, "Continue"),
+                (self.continue_button, "Start"),
                 (self.back_button, "Back"),
             ]
-        if self.state == ScreenState.READY:
-            return [(self.start_button, "Start"), (self.back_button, "Back")]
         if self.state == ScreenState.RUN:
             if (
                 self.game_finished
@@ -152,33 +198,17 @@ class GuiGame:
             return buttons
         return []
 
-    def handle_ready_event(self, event: pygame.event.Event):
-        if self.state == ScreenState.AI_SETUP:
-            if (
-                self.ai_input
-                and int(self.ai_input) <= 8 - self.human_players
-                and int(self.ai_input) + self.human_players >= 2
-            ):
-                self.ai_players = int(self.ai_input)
-                self.state = ScreenState.READY
-                self.error = ""
-            else:
-                self.error = f"Enter a number from 0 to {8 - self.human_players} and ensure total players >= 2."
-            return
-
-        if event.type == pygame.KEYDOWN and event.key in (
-            pygame.K_RETURN,
-            pygame.K_KP_ENTER,
+    def start_from_ai_setup(self):
+        if (
+            self.ai_input
+            and int(self.ai_input) <= 8 - self.human_players
+            and int(self.ai_input) + self.human_players >= 2
         ):
+            self.ai_players = int(self.ai_input)
+            self.error = ""
             self.start_game()
-
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self.back_button.collidepoint(event.pos):
-                self.state = ScreenState.AI_SETUP
-                self.ai_input_focused = True
-
-            elif self.start_button.collidepoint(event.pos):
-                self.start_game()
+        else:
+            self.error = f"Enter a number from 0 to {8 - self.human_players} and ensure total players >= 2."
 
     def start_game(self):
         self.state = ScreenState.RUN
@@ -194,6 +224,7 @@ class GuiGame:
 
     def start_round(self):
         self.state = ScreenState.RUN
+        self.score_ui.clear_and_reset()
         self.game = self.match.start_round()
         self.game_finished = False
         self.ai_request: Request | None = None
@@ -264,6 +295,7 @@ class GuiGame:
         elif self.msg.phase == Phase.FINAL_SCORE:
             self.match.record_round()
             self.game_finished = True
+            self.create_scoreboard()
         else:
             if self.msg.phase == Phase.COLUMN_REMOVED:
                 player = self.msg.data["player"]
@@ -296,6 +328,7 @@ class GuiGame:
         ):
             if self.restart_rect.collidepoint(event.pos):
                 self.gen.close()
+                self.score_ui.clear_and_reset()
                 self.state = ScreenState.MENU
             elif not self.match.is_over and self.next_game_rect.collidepoint(
                 event.pos
@@ -359,7 +392,7 @@ class GuiGame:
             elif event.key in (pygame.K_UP, pygame.K_DOWN):
                 self.adjust_ai_count(1 if event.key == pygame.K_UP else -1)
             elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                self.handle_ready_event(event)
+                self.start_from_ai_setup()
             elif event.unicode in "0123456789" and event.unicode:
                 self.ai_input = event.unicode
                 self.error = ""
@@ -374,7 +407,7 @@ class GuiGame:
                 self.ai_input_focused = True
                 self.adjust_ai_count(-1)
             elif self.continue_button.collidepoint(event.pos):
-                self.handle_ready_event(event)
+                self.start_from_ai_setup()
             elif self.back_button.collidepoint(event.pos):
                 self.state = ScreenState.MENU
             else:
@@ -391,10 +424,12 @@ class GuiGame:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.singleplayer.collidepoint(event.pos):
                 self.human_players = 1
+                self.ai_input = "0"
                 self.state = ScreenState.AI_SETUP
                 self.ai_input_focused = True
             elif self.twoplayer.collidepoint(event.pos):
                 self.human_players = 2
+                self.ai_input = "0"
                 self.state = ScreenState.AI_SETUP
                 self.ai_input_focused = True
             elif self.quit_button.collidepoint(event.pos):
@@ -403,23 +438,20 @@ class GuiGame:
                 self.state = ScreenState.MENU
 
     def draw_menu(self, font):
-        self.draw_common_buttons(font, self.buttons_for_state())
+        self.draw_common_buttons(self.buttons_for_state())
 
     def draw_ai_setup(self, font):
-        prompt = font.render(
+        prompt = self.status_title_font.render(
             f"AI players (0 to {8 - self.human_players})",
             True,
             "black",
         )
         self.screen.blit(prompt, prompt.get_rect(center=(640, 300)))
-        pygame.draw.rect(
-            self.screen, "white", self.ai_input_box, border_radius=8
-        )
         border = f"#{blue.value}" if self.ai_input_focused else "darkgray"
-        pygame.draw.rect(
-            self.screen, border, self.ai_input_box, width=3, border_radius=8
+        self.draw_bordered_background(
+            self.ai_input_box, "white", border, border_radius=8, border_width=3
         )
-        value = font.render(self.ai_input, True, "black")
+        value = self.status_title_font.render(self.ai_input, True, "black")
         self.screen.blit(
             value, value.get_rect(center=self.ai_input_box.center)
         )
@@ -430,9 +462,8 @@ class GuiGame:
             (self.ai_decrease_button, 1),
         ):
             color = "white" if rect.collidepoint(mouse_pos) else "lightgray"
-            pygame.draw.rect(self.screen, color, rect, border_radius=6)
-            pygame.draw.rect(
-                self.screen, "dimgray", rect, width=2, border_radius=6
+            self.draw_bordered_background(
+                rect, color, "dimgray", border_radius=6, border_width=2
             )
             x, y = rect.center
             pygame.draw.polygon(
@@ -445,18 +476,9 @@ class GuiGame:
                 ],
             )
         if self.error:
-            message = font.render(self.error, True, "darkred")
+            message = self.status_title_font.render(self.error, True, "darkred")
             self.screen.blit(message, message.get_rect(center=(640, 425)))
-        self.draw_common_buttons(font, self.buttons_for_state())
-
-    def draw_ready(self, font):
-        summary = font.render(
-            f"Human players: {self.human_players}  AI players: {self.ai_input}",
-            True,
-            "black",
-        )
-        self.screen.blit(summary, summary.get_rect(center=(640, 320)))
-        self.draw_common_buttons(font, self.buttons_for_state())
+        self.draw_common_buttons(self.buttons_for_state())
 
     def draw_run(self, font):
         show_final_scores = (
@@ -506,20 +528,25 @@ class GuiGame:
             # )
 
         # Draw Deck and Discard Pile
-        if self.game.deck.count:
-            self.deck_view.draw(self.screen)
-
         if self.game.discard_pile.count:
             self.discard_pile_view.card = self.game.discard_pile.top_card
-            self.discard_pile_view.draw(self.screen)
+        for view, count in (
+            (self.deck_view, self.game.deck.count),
+            (self.discard_pile_view, self.game.discard_pile.count),
+        ):
+            if count:
+                depth = 14 * (count - 1) // (TOTAL_CARDS - 1)
+                if count > 1:
+                    view.draw_stack(self.screen, max(2, depth))
+                view.draw(self.screen)
 
         for rect, label, count in (
             (self.deck_rect, "Deck", self.game.deck.count),
             (self.discard_pile_rect, "Discard", self.game.discard_pile.count),
         ):
-            text = self.pile_font.render(f"{label}: {count}", True, "black")
-            self.screen.blit(
-                text, text.get_rect(midtop=(rect.centerx, rect.bottom + 10))
+            text = self.game_info_font.render(f"{label}: {count}", True, "black")
+            self.draw_game_info(
+                text, text.get_rect(midtop=(rect.centerx, rect.bottom + 24))
             )
 
         # Draw player hands around the table
@@ -560,14 +587,17 @@ class GuiGame:
         for player, grid_view, hand_center in zip(
             self.game.players, self.grid_views, hand_centers
         ):
+            name = self.game_info_font.render(player.name, True, "black")
+            name_gap = 16
             hand_rect = grid_view.rect
             hand_rect.center = hand_center
+            # Leave room for the name and its background at the top edge.
+            hand_rect.top = max(hand_rect.top, name.get_height() + name_gap + 7)
             grid_view.draw(self.screen)
-            name = self.pile_font.render(player.name, True, "black")
-            self.screen.blit(
+            self.draw_game_info(
                 name,
                 name.get_rect(
-                    midbottom=(hand_rect.centerx, hand_rect.top - 4)
+                    midbottom=(hand_rect.centerx, hand_rect.top - name_gap)
                 ),
             )
 
@@ -596,10 +626,22 @@ class GuiGame:
             self.screen.blit(message, message.get_rect(center=(640, 40)))
 
         if show_final_scores and isinstance(self.msg, Event):
-            self.draw_final_scores(font)
+            self.draw_final_scores()
         else:
             self.draw_game_status()
-        self.draw_common_buttons(font, self.buttons_for_state())
+        self.draw_common_buttons(self.buttons_for_state())
+
+    def draw_game_info(self, text, text_rect):
+        background = text_rect.inflate(12, 6)
+        background.clamp_ip(self.screen.get_rect().inflate(-8, -8))
+        self.draw_bordered_background(
+            background,
+            (250, 249, 242),
+            (62, 68, 163),
+            border_radius=6,
+            border_width=2,
+        )
+        self.screen.blit(text, text.get_rect(center=background.center))
 
     def draw_game_status(self):
         if self.game_finished:
@@ -653,14 +695,27 @@ class GuiGame:
         else:
             lines = ("Updating game...",)
 
-        panel = pygame.Rect(10, 10, 240, 86)
-        pygame.draw.rect(self.screen, "lightgray", panel, border_radius=8)
+        panel = pygame.Rect(10, 10, 240, 108)
         pygame.draw.rect(
-            self.screen, "dimgray", panel, width=2, border_radius=8
+            self.screen, (36, 44, 67), panel.move(4, 4), border_radius=12
         )
-        for index, line in enumerate(lines):
-            text = self.pile_font.render(line, True, "black")
-            self.screen.blit(text, (panel.x + 10, panel.y + 8 + index * 23))
+        pygame.draw.rect(self.screen, (250, 249, 242), panel, border_radius=12)
+        pygame.draw.rect(
+            self.screen, (62, 68, 163), panel, width=2, border_radius=12
+        )
+        pygame.draw.line(
+            self.screen,
+            (207, 211, 227),
+            (panel.left + 14, panel.top + 44),
+            (panel.right - 14, panel.top + 44),
+            2,
+        )
+
+        title = self.status_title_font.render(lines[0], True, (38, 44, 83))
+        self.screen.blit(title, (panel.x + 14, panel.y + 10))
+        for index, line in enumerate(lines[1:]):
+            text = self.status_body_font.render(line, True, (63, 67, 78))
+            self.screen.blit(text, (panel.x + 14, panel.y + 53 + index * 22))
 
     def draw_ai_action(self):
         request = self.ai_request
@@ -669,7 +724,7 @@ class GuiGame:
             raise ValueError("AI action is incomplete")
 
         card = request.card
-        if self.ai_applied and isinstance(self.msg, Event):
+        if self.ai_applied and isinstance(self.msg, Event):  # noqa: SIM102
             if self.msg.phase == Phase.CARD_DRAWN:
                 card = self.msg.data["card"]
         if card is not None:
@@ -699,25 +754,7 @@ class GuiGame:
                 border_radius=5,
             )
 
-    def draw_final_scores(self, font):
-        panel = pygame.Rect(110, 150, 1060, 410)
-        overlay = pygame.Surface(panel.size, pygame.SRCALPHA)
-        pygame.draw.rect(
-            overlay, (211, 211, 211, 180), overlay.get_rect(), border_radius=14
-        )
-        self.screen.blit(overlay, panel.topleft)
-        pygame.draw.rect(
-            self.screen, "dimgray", panel, width=3, border_radius=14
-        )
-
-        title = font.render(
-            "Match over" if self.match.is_over else "Round scores",
-            True,
-            "black",
-        )
-        self.screen.blit(title, title.get_rect(center=(640, 190)))
-
-        table_font = self.pile_font
+    def create_scoreboard(self):
         rows = [
             ["Player", *(player.name for player in self.match.players)],
             ["Round", *(str(score) for score in self.match.round_scores[-1])],
@@ -725,16 +762,43 @@ class GuiGame:
         ]
         table = pygame.Rect(130, 225, 1020, 150)
         columns = len(self.match.players) + 1
+        row_styles = ("#score_header", "#score_round", "#score_total")
         for row_index, values in enumerate(rows):
             for col_index, value in enumerate(values):
                 left = table.left + table.width * col_index // columns
                 right = table.left + table.width * (col_index + 1) // columns
-                cell = pygame.Rect(
-                    left, table.top + row_index * 50, right - left, 50
+                pygame_gui.elements.UILabel(
+                    pygame.Rect(
+                        left + 2,
+                        table.top + row_index * 50 + 2,
+                        right - left - 4,
+                        46,
+                    ),
+                    value,
+                    manager=self.score_ui,
+                    object_id=row_styles[row_index],
                 )
-                pygame.draw.rect(self.screen, "dimgray", cell, width=1)
-                text = table_font.render(value, True, "black")
-                self.screen.blit(text, text.get_rect(center=cell.center))
+    def draw_final_scores(self):
+        panel = pygame.Rect(110, 150, 1060, 410)
+        pygame.draw.rect(
+            self.screen, (36, 36, 36), panel.move(4, 4), border_radius=12
+        )
+        pygame.draw.rect(self.screen, (250, 250, 250), panel, border_radius=12)
+        pygame.draw.rect(
+            self.screen, (66, 66, 66), panel, width=2, border_radius=12
+        )
+        pygame.draw.line(
+            self.screen, (200, 200, 200), (130, 218), (1150, 218), 2
+        )
+        pygame.draw.rect(
+            self.screen, (200, 200, 200), (130, 225, 1020, 150), border_radius=6
+        )
+        self.score_ui.update(self.clock.get_time() / 1000)
+        self.score_ui.draw_ui(self.screen)
+
+        title = "Match over" if self.match.is_over else "Round scores"
+        title_text = self.status_title_font.render(title, True, (37, 37, 37))
+        self.screen.blit(title_text, title_text.get_rect(center=(640, 190)))
 
         if self.match.is_over:
             best = min(self.match.totals)
@@ -743,14 +807,32 @@ class GuiGame:
                 for player, total in zip(self.match.players, self.match.totals)
                 if total == best
             ]
-            message = table_font.render(
+            winner_text = self.status_title_font.render(
                 f"Winner{'s' if len(winners) != 1 else ''}: {', '.join(winners)}",
                 True,
-                "black",
+                pygame.Color(f"#{red.value}"),
             )
-            self.screen.blit(message, message.get_rect(center=(640, 415)))
+            self.screen.blit(
+                winner_text,
+                winner_text.get_rect(center=(640, 415)),
+            )
 
-    def draw_common_buttons(self, font, buttons):
+    def draw_bordered_background(
+        self, rect, color, border_color, border_radius, border_width
+    ):
+        pygame.draw.rect(
+            self.screen, border_color, rect.move(4, 4), border_radius=border_radius
+        )
+        pygame.draw.rect(self.screen, color, rect, border_radius=border_radius)
+        pygame.draw.rect(
+            self.screen,
+            border_color,
+            rect,
+            width=border_width,
+            border_radius=border_radius,
+        )
+
+    def draw_common_buttons(self, buttons):
         colors = {
             "Singleplayer": pygame.Color(f"#{blue.value}"),
             "Two Player": pygame.Color(f"#{light_blue.value}"),
@@ -773,12 +855,11 @@ class GuiGame:
                 else base_color
             )
             border_color = base_color.lerp("black", 0.35)
-            pygame.draw.rect(self.screen, color, rect, border_radius=14)
-            pygame.draw.rect(
-                self.screen, border_color, rect, width=3, border_radius=14
+            self.draw_bordered_background(
+                rect, color, border_color, border_radius=14, border_width=3
             )
             text_color = "white" if label == "Singleplayer" else "black"
-            text = font.render(label, True, text_color)
+            text = self.status_title_font.render(label, True, text_color)
             text_rect = text.get_rect(center=rect.center)
             self.screen.blit(text, text_rect)
 
@@ -816,9 +897,17 @@ class GuiGame:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Skip delays before and after AI actions",
+    )
+    args = parser.parse_args()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    game = GuiGame()
+    game = GuiGame(debug=args.debug)
     game.run()
