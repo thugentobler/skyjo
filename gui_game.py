@@ -1,6 +1,8 @@
 import argparse
 import logging
 import math
+import random
+from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
@@ -9,7 +11,14 @@ import pygame_gui
 
 from ai import choose_ai
 from game import Action, Answer, Event, Match, Phase, Request
-from game_elements import CARD_DISTRIBUTION, blue, green, light_blue, red
+from game_elements import (
+    CARD_DISTRIBUTION,
+    blue,
+    green,
+    light_blue,
+    red,
+    yellow,
+)
 from genome import load_latest_genome
 from gui_card import GuiCard, GuiGrid
 from player import Player, UserPlayer
@@ -22,8 +31,25 @@ UI_FONT_SIZE = 48
 GAME_INFO_FONT_SIZE = 24
 STATUS_BODY_FONT_SIZE = 24
 STATUS_TITLE_FONT_SIZE = 32
+WINNER_FONT_SIZE = 44
 SCORE_FONT_NAME = "skyjo" if UI_FONT_PATH else "noto_sans"
 TOTAL_CARDS = sum(CARD_DISTRIBUTION.values())
+CONFETTI_COLORS = tuple(
+    pygame.Color(f"#{color.value}")
+    for color in (blue, light_blue, green, yellow, red)
+)
+
+
+@dataclass
+class ConfettiPiece:
+    x: float
+    y: float
+    speed: float
+    drift: float
+    size: int
+    color: pygame.Color
+    phase: float
+
 
 SCORE_THEME = {
     "#score_title": {
@@ -100,13 +126,22 @@ class GuiGame:
         self.title_rect = title.get_rect(center=(640, 180))
 
         font = pygame.font.Font(UI_FONT_PATH, UI_FONT_SIZE)
-        self.game_info_font = pygame.font.Font(UI_FONT_PATH, GAME_INFO_FONT_SIZE)
-        self.status_body_font = pygame.font.Font(UI_FONT_PATH, STATUS_BODY_FONT_SIZE)
+        self.game_info_font = pygame.font.Font(
+            UI_FONT_PATH, GAME_INFO_FONT_SIZE
+        )
+        self.status_body_font = pygame.font.Font(
+            UI_FONT_PATH, STATUS_BODY_FONT_SIZE
+        )
         self.status_title_font = pygame.font.Font(
             UI_BOLD_FONT_PATH or UI_FONT_PATH, STATUS_TITLE_FONT_SIZE
         )
         if not UI_BOLD_FONT_PATH:
             self.status_title_font.set_bold(True)
+        self.winner_font = pygame.font.Font(
+            UI_BOLD_FONT_PATH or UI_FONT_PATH, WINNER_FONT_SIZE
+        )
+        if not UI_BOLD_FONT_PATH:
+            self.winner_font.set_bold(True)
         self.singleplayer = pygame.Rect(490, 350, 300, 70)
         self.twoplayer = pygame.Rect(490, 450, 300, 70)
         self.quit_button = pygame.Rect(490, 550, 300, 70)
@@ -118,6 +153,7 @@ class GuiGame:
         self.ai_decrease_button = pygame.Rect(690, 371, 42, 30)
         self.keep_rect = pygame.Rect(490, 475, 140, 60)
         self.discard_rect = pygame.Rect(650, 475, 140, 60)
+        self.show_scores_rect = pygame.Rect(530, 330, 220, 60)
         self.restart_rect = pygame.Rect(390, 475, 230, 60)
         self.next_game_rect = pygame.Rect(660, 475, 230, 60)
 
@@ -180,6 +216,11 @@ class GuiGame:
                 and isinstance(self.msg, Event)
                 and self.msg.phase == Phase.FINAL_SCORE
             ):
+                if not self.show_scoreboard:
+                    return [
+                        (self.quit_button_small, "Menu"),
+                        (self.show_scores_rect, "Show scores"),
+                    ]
                 buttons = [(self.restart_rect, "Start again")]
                 if not self.match.is_over:
                     buttons.append((self.next_game_rect, "Next game"))
@@ -227,6 +268,8 @@ class GuiGame:
         self.score_ui.clear_and_reset()
         self.game = self.match.start_round()
         self.game_finished = False
+        self.show_scoreboard = False
+        self.confetti_particles: list[ConfettiPiece] = []
         self.ai_request: Request | None = None
         self.ai_answer: Answer | None = None
         self.ai_applied = False
@@ -244,7 +287,7 @@ class GuiGame:
         self.drawn_card_view = GuiCard(
             pygame.Rect(550, 165, 180, 280), face_up=True
         )
-        self.ai_card_view = GuiCard(
+        self.drawn_card_overlay = GuiCard(
             pygame.Rect(610, 190, 60, 90), face_up=True
         )
 
@@ -326,7 +369,15 @@ class GuiGame:
             and isinstance(self.msg, Event)
             and self.msg.phase == Phase.FINAL_SCORE
         ):
-            if self.restart_rect.collidepoint(event.pos):
+            if not self.show_scoreboard:
+                if self.show_scores_rect.collidepoint(event.pos):
+                    self.show_scoreboard = True
+                    if self.match.is_over:
+                        self.start_confetti()
+                elif self.quit_button_small.collidepoint(event.pos):
+                    self.gen.close()
+                    self.state = ScreenState.MENU
+            elif self.restart_rect.collidepoint(event.pos):
                 self.gen.close()
                 self.score_ui.clear_and_reset()
                 self.state = ScreenState.MENU
@@ -476,56 +527,34 @@ class GuiGame:
                 ],
             )
         if self.error:
-            message = self.status_title_font.render(self.error, True, "darkred")
+            message = self.status_title_font.render(
+                self.error, True, "darkred"
+            )
             self.screen.blit(message, message.get_rect(center=(640, 425)))
         self.draw_common_buttons(self.buttons_for_state())
 
     def draw_run(self, font):
-        show_final_scores = (
+        round_finished = (
             isinstance(self.msg, Event)
             and self.msg.phase == Phase.FINAL_SCORE
             and self.game_finished
             and self.ai_request is None
         )
+        show_final_scores = round_finished and self.show_scoreboard
 
         # Implement your drawing logic for the run state here.
         # This is a placeholder implementation.
         table_center = self.screen.get_rect().center
 
         # Number of players sets the table arrangement
-        # table_color = pygame.Color("#b48c60")
         if self.game.n_players <= 5:
             # Table is round
             self.table = pygame.Rect(0, 0, 700, 700)
             self.table.center = table_center
-            # pygame.draw.circle(
-            #     self.screen,
-            #     table_color,
-            #     self.table.center,
-            #     self.table.width // 2,
-            # )
-            # pygame.draw.circle(
-            #     self.screen,
-            #     table_color.lerp("black", 0.35),
-            #     self.table.center,
-            #     self.table.width // 2,
-            #     width=3,
-            # )
         else:
             # Table is rectangular for more than 5 players
             self.table = pygame.Rect(0, 0, 1100, 700)
             self.table.center = table_center
-            # pygame.draw.rect(
-            #     self.screen,
-            #     table_color,
-            #     self.table,
-            # )
-            # pygame.draw.rect(
-            #     self.screen,
-            #     table_color.lerp("black", 0.35),
-            #     self.table,
-            #     width=3,
-            # )
 
         # Draw Deck and Discard Pile
         if self.game.discard_pile.count:
@@ -534,23 +563,40 @@ class GuiGame:
             (self.deck_view, self.game.deck.count),
             (self.discard_pile_view, self.game.discard_pile.count),
         ):
-            if count:
+            if count and not round_finished:
                 depth = 14 * (count - 1) // (TOTAL_CARDS - 1)
                 if count > 1:
                     view.draw_stack(self.screen, max(2, depth))
                 view.draw(self.screen)
 
+        pile_bounds = self.deck_rect.union(self.discard_pile_rect).inflate(16, 32)
         for rect, label, count in (
             (self.deck_rect, "Deck", self.game.deck.count),
             (self.discard_pile_rect, "Discard", self.game.discard_pile.count),
         ):
-            text = self.game_info_font.render(f"{label}: {count}", True, "black")
-            self.draw_game_info(
-                text, text.get_rect(midtop=(rect.centerx, rect.bottom + 24))
+            text = self.game_info_font.render(
+                f"{label}: {count}", True, "black"
             )
+            text_rect = text.get_rect(midtop=(rect.centerx, rect.bottom + 24))
+            pile_bounds.union_ip(self.game_info_background_rect(text_rect))
+            if not round_finished:
+                self.draw_game_info(text, text_rect)
 
         # Draw player hands around the table
-        if self.game.n_players <= 5:
+        if self.game.n_players in (4, 5):
+            left = table_center[0] - 270
+            right = table_center[0] + 270
+            top = table_center[1] - 185
+            bottom = table_center[1] + 185
+            hand_centers = [
+                (right, top),
+                (right, bottom),
+                (left, bottom),
+                (left, top),
+            ]
+            if self.game.n_players == 5:
+                hand_centers.insert(0, (table_center[0] + 500, table_center[1]))
+        elif self.game.n_players <= 5:
             hand_centers = [
                 (
                     table_center[0]
@@ -592,17 +638,49 @@ class GuiGame:
             hand_rect = grid_view.rect
             hand_rect.center = hand_center
             # Leave room for the name and its background at the top edge.
-            hand_rect.top = max(hand_rect.top, name.get_height() + name_gap + 7)
-            grid_view.draw(self.screen)
-            self.draw_game_info(
-                name,
-                name.get_rect(
-                    midbottom=(hand_rect.centerx, hand_rect.top - name_gap)
-                ),
+            hand_rect.top = max(
+                hand_rect.top, name.get_height() + name_gap + 7
             )
+            name_rect = name.get_rect(
+                midbottom=(hand_rect.centerx, hand_rect.top - name_gap)
+            )
+            hand_bounds = hand_rect.union(self.game_info_background_rect(name_rect))
+            if hand_bounds.colliderect(pile_bounds):
+                if hand_bounds.centerx < pile_bounds.centerx:
+                    hand_rect.x -= hand_bounds.right - pile_bounds.left + 8
+                else:
+                    hand_rect.x += pile_bounds.right - hand_bounds.left + 8
+                name_rect.midbottom = (hand_rect.centerx, hand_rect.top - name_gap)
+            grid_view.draw(self.screen)
+            self.draw_game_info(name, name_rect)
 
         if self.ai_request is not None:
             self.draw_ai_action()
+        elif (
+            not self.game_finished
+            and isinstance(self.msg, Request)
+            and self.msg.player.is_user
+            and self.msg.phase == Phase.CHOOSE_PILE
+            and Action.DRAW_FROM_DISCARD in self.msg.options
+            and self.discard_pile_rect.collidepoint(pygame.mouse.get_pos())
+        ):
+            pygame.draw.rect(
+                self.screen,
+                "gold",
+                self.discard_pile_rect.inflate(8, 8),
+                width=3,
+                border_radius=5,
+            )
+
+        if (
+            not self.game_finished
+            and isinstance(self.msg, Request)
+            and self.msg.player.is_user
+            and self.msg.phase == Phase.CHOOSE_POSITION
+            and self.msg.card is not None
+        ):
+            self.drawn_card_overlay.card = self.msg.card
+            self.drawn_card_overlay.draw(self.screen)
 
         # Draw the keep-or-discard panel if applicable
         if (
@@ -621,19 +699,25 @@ class GuiGame:
             self.drawn_card_view.card = self.msg.card
             self.drawn_card_view.draw(self.screen)
 
-        if self.game.is_final_round and not show_final_scores:
+        if self.game.is_final_round and not self.game_finished:
             message = font.render("Last round!", True, "black")
             self.screen.blit(message, message.get_rect(center=(640, 40)))
 
         if show_final_scores and isinstance(self.msg, Event):
             self.draw_final_scores()
+            if self.match.is_over:
+                self.draw_confetti()
         else:
             self.draw_game_status()
         self.draw_common_buttons(self.buttons_for_state())
 
-    def draw_game_info(self, text, text_rect):
+    def game_info_background_rect(self, text_rect):
         background = text_rect.inflate(12, 6)
         background.clamp_ip(self.screen.get_rect().inflate(-8, -8))
+        return background
+
+    def draw_game_info(self, text, text_rect):
+        background = self.game_info_background_rect(text_rect)
         self.draw_bordered_background(
             background,
             (250, 249, 242),
@@ -645,7 +729,7 @@ class GuiGame:
 
     def draw_game_status(self):
         if self.game_finished:
-            lines = ("Game over.", "Select Menu to leave.")
+            lines = ("Round over.", "Select Show scores.")
         elif self.ai_request is not None:
             if self.ai_answer is None:
                 raise ValueError("AI action is missing its answer")
@@ -728,8 +812,8 @@ class GuiGame:
             if self.msg.phase == Phase.CARD_DRAWN:
                 card = self.msg.data["card"]
         if card is not None:
-            self.ai_card_view.card = card
-            self.ai_card_view.draw(self.screen)
+            self.drawn_card_overlay.card = card
+            self.drawn_card_overlay.draw(self.screen)
 
         target = None
         if isinstance(answer, tuple):
@@ -739,7 +823,7 @@ class GuiGame:
         elif answer in (Action.DRAW_FROM_DECK, Action.DRAW_FROM_DISCARD):
             target = self.option_rect(answer, request)
         elif card is not None:
-            target = self.ai_card_view.rect
+            target = self.drawn_card_overlay.rect
 
         if target is not None and target.width and target.height:
             pulse = (pygame.time.get_ticks() - self.ai_started) / 200
@@ -778,6 +862,46 @@ class GuiGame:
                     manager=self.score_ui,
                     object_id=row_styles[row_index],
                 )
+
+    def start_confetti(self):
+        self.confetti_particles = [
+            ConfettiPiece(
+                x=random.uniform(0, self.screen.get_width()),
+                y=random.uniform(
+                    -self.screen.get_height(), self.screen.get_height()
+                ),
+                speed=random.uniform(55, 125),
+                drift=random.uniform(-22, 22),
+                size=random.randint(4, 7),
+                color=random.choice(CONFETTI_COLORS),
+                phase=random.uniform(0, math.tau),
+            )
+            for _ in range(72)
+        ]
+
+    def draw_confetti(self):
+        delta = self.clock.get_time() / 1000
+        ticks = pygame.time.get_ticks() / 250
+
+        for piece in self.confetti_particles:
+            piece.y += piece.speed * delta
+            piece.x = (
+                piece.x + piece.drift * delta
+            ) % self.screen.get_width()
+            if piece.y > self.screen.get_height():
+                piece.y = random.uniform(-30, -8)
+                piece.x = random.uniform(0, self.screen.get_width())
+
+            tilt = math.sin(ticks + piece.phase) * piece.size / 2
+            x, y = round(piece.x), round(piece.y)
+            points = (
+                (round(x - piece.size / 2 + tilt), y - piece.size),
+                (round(x + piece.size / 2 + tilt), y - piece.size),
+                (round(x + piece.size / 2 - tilt), y + piece.size),
+                (round(x - piece.size / 2 - tilt), y + piece.size),
+            )
+            pygame.draw.polygon(self.screen, piece.color, points)
+
     def draw_final_scores(self):
         panel = pygame.Rect(110, 150, 1060, 410)
         pygame.draw.rect(
@@ -791,7 +915,10 @@ class GuiGame:
             self.screen, (200, 200, 200), (130, 218), (1150, 218), 2
         )
         pygame.draw.rect(
-            self.screen, (200, 200, 200), (130, 225, 1020, 150), border_radius=6
+            self.screen,
+            (200, 200, 200),
+            (130, 225, 1020, 150),
+            border_radius=6,
         )
         self.score_ui.update(self.clock.get_time() / 1000)
         self.score_ui.draw_ui(self.screen)
@@ -807,7 +934,7 @@ class GuiGame:
                 for player, total in zip(self.match.players, self.match.totals)
                 if total == best
             ]
-            winner_text = self.status_title_font.render(
+            winner_text = self.winner_font.render(
                 f"Winner{'s' if len(winners) != 1 else ''}: {', '.join(winners)}",
                 True,
                 pygame.Color(f"#{red.value}"),
@@ -821,7 +948,10 @@ class GuiGame:
         self, rect, color, border_color, border_radius, border_width
     ):
         pygame.draw.rect(
-            self.screen, border_color, rect.move(4, 4), border_radius=border_radius
+            self.screen,
+            border_color,
+            rect.move(4, 4),
+            border_radius=border_radius,
         )
         pygame.draw.rect(self.screen, color, rect, border_radius=border_radius)
         pygame.draw.rect(
@@ -843,6 +973,7 @@ class GuiGame:
             "Back": pygame.Color("lightgray"),
             "Keep": pygame.Color(f"#{green.value}"),
             "Discard": pygame.Color(f"#{red.value}").lerp("white", 0.3),
+            "Show scores": pygame.Color(f"#{green.value}"),
             "Start again": pygame.Color("lightgray"),
             "Next game": pygame.Color(f"#{green.value}"),
         }

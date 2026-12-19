@@ -1,5 +1,6 @@
 import math
 import random
+from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -16,6 +17,35 @@ _SVG = "{http://www.w3.org/2000/svg}"
 _TEMPLATE = Path(__file__).parent / "graphics" / "card_template.svg"
 _BACK_TEMPLATE = Path(__file__).parent / "graphics" / "card_back.svg"
 _RENDER_SCALE = 3
+
+
+@lru_cache(maxsize=64)
+def _text_vertical_offset(svg: str, target_y: float) -> float:
+    root = ElementTree.fromstring(svg)
+    _, _, width, height = (
+        float(value) for value in root.attrib["viewBox"].split()
+    )
+    scale = _RENDER_SCALE
+    surface = _render(svg, (round(width * scale), round(height * scale)))
+    bounds = surface.get_bounding_rect()
+    if not bounds.height:
+        raise ValueError("Card value did not render any visible text")
+    return target_y - (bounds.top + bounds.height / 2) / scale
+
+
+def _measure_text_offset(
+    root: ElementTree.Element, use: ElementTree.Element, target_y: float
+) -> float:
+    measurement = ElementTree.Element(root.tag, root.attrib)
+    for tag in ("style", "defs"):
+        element = root.find(f"./{_SVG}{tag}")
+        if element is None:
+            raise ValueError(f"Card SVG template is missing its {tag}")
+        measurement.append(deepcopy(element))
+    measurement.append(deepcopy(use))
+    return _text_vertical_offset(
+        ElementTree.tostring(measurement, encoding="unicode"), target_y
+    )
 
 
 @lru_cache(maxsize=1)
@@ -70,6 +100,13 @@ def _front(value: int, color: str, size: tuple[int, int]) -> pygame.Surface:
     for use in uses[2:]:
         use.set("font-size", "210" if two_digits else "300")
         use.set("y", "416" if two_digits else "450")
+
+    corner_offset = _measure_text_offset(root, uses[0], 112)
+    centre_offset = _measure_text_offset(root, uses[3], 339)
+    for use in uses[:2]:
+        use.set("y", str(float(use.attrib["y"]) + corner_offset))
+    for use in uses[2:]:
+        use.set("y", str(float(use.attrib["y"]) + centre_offset))
 
     return _render(ElementTree.tostring(root, encoding="unicode"), size)
 

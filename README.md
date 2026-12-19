@@ -38,7 +38,8 @@ use their respective default fonts. Font sizes are configured alongside these
 settings and in `SCORE_THEME` for the scoreboard.
 AI turns pause to show each choice, highlight its target, and display the drawn
 card. Matching AI columns animate as they move to the discard pile.
-After each round, the scoreboard shows the round scores and cumulative totals.
+After each round, all remaining cards are revealed. Choose Show scores to see
+the round scores and cumulative totals.
 The GUI uses `pygame_gui` with pygame-ce for the scoreboard.
 Choose Next game to continue with the same players or Start again to return to
 the title page. The match ends when any player's total reaches 100 or more;
@@ -48,7 +49,8 @@ the lowest cumulative score wins (ties share the win).
 its `face_up` attribute selects the SVG front or a gray back. The existing
 `CardView` uses the same artwork for its flip animation. Cards are rendered at
 higher resolution for smoother rotation and fit their supplied rectangles
-before rotation while retaining the template's width-to-height ratio.
+before rotation while retaining the template's width-to-height ratio. Number
+positions are centered using their rendered text bounds.
 `GuiGrid` retains a card view and its random angle for each grid position.
 
 ```python
