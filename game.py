@@ -4,7 +4,7 @@ from enum import Enum
 from random import randint
 
 from game_elements import Ablagestapel, Card, Deck
-from grid import COLS, ROWS
+from grid import COLS, ROWS, Grid
 from player import Player
 
 
@@ -43,6 +43,45 @@ class Request:
 class Event:
     phase: Phase
     data: dict
+
+
+class Match:
+    score_limit = 100
+
+    def __init__(self, players: list[Player]):
+        self.players = players
+        self.totals = [0 for _ in players]
+        self.round_scores: list[list[int]] = []
+        self.game: Game | None = None
+        self._round_recorded = False
+
+    @property
+    def is_over(self) -> bool:
+        return any(score >= self.score_limit for score in self.totals)
+
+    def start_round(self) -> "Game":
+        if self.is_over:
+            raise ValueError("The match is over")
+        if self.game is not None and not self._round_recorded:
+            raise ValueError("The current round has not been recorded")
+        for player in self.players:
+            player.grid = Grid()
+            player.has_score_doubled = False
+        self.game = Game(self.players)
+        self._round_recorded = False
+        return self.game
+
+    def record_round(self) -> None:
+        if self.game is None or not self.game.is_over:
+            raise ValueError("The current round has not finished")
+        if self._round_recorded:
+            raise ValueError("The current round has already been recorded")
+        scores = [player.total_score() for player in self.players]
+        self.round_scores.append(scores)
+        self.totals = [
+            total + score for total, score in zip(self.totals, scores)
+        ]
+        self._round_recorded = True
 
 
 class Game:

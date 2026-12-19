@@ -25,7 +25,14 @@ The game screen shows the face-down deck and the discard pile's top card,
 alongside their current counts. When a human draws from the deck, the drawn
 card appears enlarged with Keep and Discard buttons. When choosing a card
 position, click an eligible card in the current player's grid. Select Menu to
-leave the current game and return to the main menu.
+leave the current game and return to the main menu. The status panel in the
+upper-left corner shows whose turn it is and what to do next.
+AI turns pause to show each choice, highlight its target, and display the drawn
+card. Matching AI columns animate as they move to the discard pile.
+After each round, the scoreboard shows the round scores and cumulative totals.
+Choose Next game to continue with the same players or Start again to return to
+the title page. The match ends when any player's total reaches 100 or more;
+the lowest cumulative score wins (ties share the win).
 
 `gui_card.GuiCard` draws a `game_elements.Card` using `graphics/card_template.svg`;
 its `face_up` attribute selects the SVG front or a gray back. The existing
@@ -63,11 +70,14 @@ Each frame, call `grid_view.update(dt)` with elapsed seconds and then
 advancing the game. The cards stack, move to the discard pile, and the
 remaining columns slide together without changing their size or spacing.
 The game has already added the removed cards to the discard pile when it
-emits the event. The current game screen does not yet animate removals.
+emits the event. The current game screen animates AI column removals.
 
 Run the terminal game with `python cli.py`. Enter the number of human and AI
 players when prompted. Grid positions are entered as zero-based `row,column`
 pairs, for example `0,2`.
+After each round, the terminal shows cumulative totals and offers the same
+next-game or start-again choices, plus an option to quit. Once a player reaches
+100 points, the match ends and another round cannot be started.
 
 The game yields requests for both human and AI decisions. `cli.py` handles
 human input, while `ai.py` answers AI requests using the player's genome.

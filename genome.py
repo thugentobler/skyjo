@@ -1,7 +1,9 @@
 import json
 import os
 import random
+import sys
 from glob import glob
+from pathlib import Path
 
 
 class Params:
@@ -65,7 +67,10 @@ class Genome:
 
 def load_latest_genome(gen: int | None = None) -> Genome:
 
-    files = glob("./genomes/*.json")
+    if getattr(sys, "frozen", False):
+        files = glob(str(Path(__file__).parent / "genomes" / "*.json"))
+    else:
+        files = glob("./genomes/*.json")
     if not files:
         return Genome()
 

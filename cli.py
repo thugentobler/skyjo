@@ -1,31 +1,90 @@
 # cli.py
 from ai import choose_ai
-from game import Action, Answer, Game, Phase, Position, Request
+from game import Action, Answer, Game, Match, Phase, Position, Request
 from genome import load_latest_genome
 from player import Player, UserPlayer
 
 
 def main():
+    while True:
+        players = setup_players()
+        match = Match(players)
+        while True:
+            game = match.start_round()
+            play_round(game)
+            match.record_round()
+            print("--- Total scores ---")
+            for player, total in zip(match.players, match.totals):
+                print(f"{player.name}: {total}")
+            if match.is_over:
+                lowest = min(match.totals)
+                winners = [
+                    player.name
+                    for player, total in zip(match.players, match.totals)
+                    if total == lowest
+                ]
+                print("--- Match over! ---")
+                print(
+                    f"Winner{'s' if len(winners) != 1 else ''}: "
+                    f"{', '.join(winners)}"
+                )
+
+            while True:
+                if match.is_over:
+                    choice = input(
+                        "Start again or quit? [a/q]: "
+                    ).strip().lower()
+                else:
+                    choice = input(
+                        "Next game, start again, or quit? [n/a/q]: "
+                    ).strip().lower()
+                if choice in ("q", "quit"):
+                    return
+                if choice in ("a", "start again"):
+                    break
+                if not match.is_over and choice in ("n", "next game"):
+                    break
+                print("Invalid choice. Please try again.")
+            if choice in ("a", "start again"):
+                break
+
+
+def setup_players() -> list[Player]:
     print("Welcome to Skyjo!")
-    print("How many human players will participate?")
-    num_human_players = int(input())
+    while True:
+        answer = input("How many human players will participate? ")
+        if answer.isdecimal() and 0 <= int(answer) <= 8:
+            num_human_players = int(answer)
+            break
+        print("Enter a number from 0 to 8.")
     players: list[Player] = []
     for i in range(num_human_players):
-        print(f"Enter username for human player {i+1}:")
-        username = input().strip()
+        while True:
+            print(f"Enter username for human player {i+1}:")
+            username = input().strip()
+            if username and all(player.name != username for player in players):
+                break
+            print("Enter a non-empty, unique player name.")
         players.append(UserPlayer(username))
     while True:
-        print("How many other players should participate?")
-        num_players = int(input())
-        if num_human_players + num_players <= 8:
+        answer = input("How many other players should participate? ")
+        if (
+            answer.isdecimal()
+            and 2 <= num_human_players + int(answer) <= 8
+        ):
+            num_players = int(answer)
             break
-        print("Maximum number of players is 8.")
-    players += [
-        Player(f"Player {i+1}", load_latest_genome())
-        for i in range(num_players)
-    ]
+        print("The total number of players must be from 2 to 8.")
+    ai_number = 1
+    for _ in range(num_players):
+        while any(player.name == f"AI Player {ai_number}" for player in players):
+            ai_number += 1
+        players.append(Player(f"AI Player {ai_number}", load_latest_genome()))
+        ai_number += 1
+    return players
 
-    game = Game(players)
+
+def play_round(game: Game) -> None:
     print("--- Let's start the game! ---")
     gen = game.play()
     msg = next(gen)
@@ -64,9 +123,11 @@ def main():
                 if msg.phase == Phase.FINAL_SCORE:
                     print(game)
                 print_event(msg)
+                if msg.phase == Phase.FINAL_SCORE:
+                    return
                 msg = next(gen)
         except StopIteration:
-            break
+            raise RuntimeError("Game ended without final scores")
 
 
 def ask_in_terminal(request: Request) -> Answer:
