@@ -90,6 +90,9 @@ class ScreenState(Enum):
 class GuiGame:
     ai_choice_ms = 1500
     ai_result_ms = 1000
+    popup_hold_frames = 20
+    popup_fade_frames = 15
+    good_swap_difference = 10
 
     def __init__(self, debug: bool = False):
         if debug:
@@ -275,6 +278,8 @@ class GuiGame:
         self.ai_applied = False
         self.ai_started = 0
         self.last_game_event: Event | None = None
+        self.popup: pygame.Surface | None = None
+        self.popup_frame = 0
 
         self.grid_views = [
             GuiGrid(pygame.Rect(0, 0, 200, 240), player.grid)
@@ -405,9 +410,103 @@ class GuiGame:
         if answer is not None and answer in self.msg.options:
             self.send_answer(answer)
 
+    def check_good_swap(self, event: Event):
+        difference = (
+            event.data["replaced_card"].value - event.data["card"].value
+        )
+        if (
+            event.data["player"].is_user
+            and difference >= self.good_swap_difference
+        ):
+            self.show_popup(f"Da hani gad {difference} Pünkt gsparet!")
+
+    def show_popup(self, message: str):
+        """Show a message that stays for a while and then fades out."""
+        text = pygame.font.Font(UI_FONT_PATH, UI_FONT_SIZE).render(
+            message, True, "black"
+        )
+        self.popup = self.create_speech_bubble(
+            text.get_width(), text.get_height()
+        )
+        self.popup.blit(
+            text, text.get_rect(center=self.popup.get_rect().center)
+        )
+        self.popup_frame = 0
+
+    def create_speech_bubble(
+        self, text_width: int, text_height: int
+    ) -> pygame.Surface:
+        """Draw a green comic speech bubble around a centered text area."""
+        fill = pygame.Color(f"#{green.value}")
+        border = fill.lerp("black", 0.35)
+        scale = 3  # draw large and shrink afterwards for smooth edges
+        width = (text_width * 5 // 4 + 60) * scale
+        height = (text_height * 3 + 20) * scale
+        margin = 45 * scale
+        size = (width + 2 * margin, height + 2 * margin)
+        surface = pygame.Surface(size, pygame.SRCALPHA)
+        body = pygame.Rect(margin, margin, width, height)
+        # The tail starts inside the oval and points to the bottom right.
+        tail = [
+            (body.x + width * 0.66, body.y + height * 0.8),
+            (body.x + width * 0.82, body.y + height * 0.75),
+            (body.x + width * 0.92, body.bottom + 36 * scale),
+        ]
+
+        def silhouette(color, grow, offset=(0, 0)):
+            points = [(x + offset[0], y + offset[1]) for x, y in tail]
+            rect = body.move(offset).inflate(2 * grow, 2 * grow)
+            pygame.draw.ellipse(surface, color, rect)
+            pygame.draw.polygon(surface, color, points)
+            if grow:
+                pygame.draw.lines(surface, color, True, points, 2 * grow)
+                for point in points:
+                    pygame.draw.circle(surface, color, point, grow)
+
+        outline = 6 * scale
+        silhouette(border, outline, (-8 * scale, 10 * scale))  # drop shadow
+        silhouette(border, outline)
+        silhouette(fill, 0)
+
+        # Motion lines at the top left and on the right side
+        for gap, start, end in ((16, 112, 142), (30, 118, 138), (18, 12, 38)):
+            arc = body.inflate(2 * gap * scale, 2 * gap * scale)
+            points = [
+                (
+                    arc.centerx + arc.width / 2 * math.cos(math.radians(a)),
+                    arc.centery - arc.height / 2 * math.sin(math.radians(a)),
+                )
+                for a in range(start, end + 1, 2)
+            ]
+            pygame.draw.lines(surface, border, False, points, 4 * scale)
+            for point in (points[0], points[-1]):
+                pygame.draw.circle(surface, border, point, 2 * scale)
+
+        return pygame.transform.smoothscale(
+            surface, (size[0] // scale, size[1] // scale)
+        )
+
+    def draw_popup(self):
+        if self.popup is None:
+            return
+        fade_frame = max(0, self.popup_frame - self.popup_hold_frames)
+        if fade_frame >= self.popup_fade_frames:
+            self.popup = None
+            return
+        self.popup.set_alpha(255 - 255 * fade_frame // self.popup_fade_frames)
+        self.screen.blit(self.popup, self.popup.get_rect(center=(640, 240)))
+        self.popup_frame += 1
+
     def send_answer(self, answer):
         try:
             self.msg = self.gen.send(answer)
+            if (
+                isinstance(self.msg, Event)
+                and self.msg.phase == Phase.CARD_PLACED
+            ):
+                self.check_good_swap(self.msg)
+                # Advance right away so a column removal can follow directly.
+                self.msg = next(self.gen)
         except StopIteration:
             self.game_finished = True
 
@@ -656,21 +755,8 @@ class GuiGame:
 
         if self.ai_request is not None:
             self.draw_ai_action()
-        elif (
-            not self.game_finished
-            and isinstance(self.msg, Request)
-            and self.msg.player.is_user
-            and self.msg.phase == Phase.CHOOSE_PILE
-            and Action.DRAW_FROM_DISCARD in self.msg.options
-            and self.discard_pile_rect.collidepoint(pygame.mouse.get_pos())
-        ):
-            pygame.draw.rect(
-                self.screen,
-                "gold",
-                self.discard_pile_rect.inflate(8, 8),
-                width=3,
-                border_radius=5,
-            )
+        else:
+            self.draw_hover_highlight()
 
         if (
             not self.game_finished
@@ -710,6 +796,32 @@ class GuiGame:
         else:
             self.draw_game_status()
         self.draw_common_buttons(self.buttons_for_state())
+        self.draw_popup()
+
+    def draw_hover_highlight(self):
+        """Outline the clickable deck, discard pile or card under the mouse."""
+        if (
+            self.game_finished
+            or not isinstance(self.msg, Request)
+            or not self.msg.player.is_user
+        ):
+            return
+
+        mouse_pos = pygame.mouse.get_pos()
+        for option in self.msg.options:
+            # Keep and discard are buttons with their own hover effect.
+            if option in (Action.KEEP, Action.DISCARD):
+                continue
+            rect = self.option_rect(option, self.msg)
+            if rect.collidepoint(mouse_pos):
+                pygame.draw.rect(
+                    self.screen,
+                    "gold",
+                    rect.inflate(8, 8),
+                    width=3,
+                    border_radius=5,
+                )
+                return
 
     def game_info_background_rect(self, text_rect):
         background = text_rect.inflate(12, 6)
