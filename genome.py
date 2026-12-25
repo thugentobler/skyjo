@@ -33,10 +33,20 @@ class Params:
         self.w_breaks_match = random.uniform(0, 1)
         # weight for the gain of the next player
         self.w_gain_next_player = random.uniform(0, 1)
+        # weight for creating a pair in a column
+        self.w_pair = random.uniform(0, 1)
+        # weight for the points removed by a completed column
+        self.w_column_points = random.uniform(0, 1)
+        # penalty for finishing with an estimated score above an opponent
+        self.w_finish_risk = random.uniform(0, 1)
+        # weight for adjusting hidden-card expectations using public cards
+        self.w_remaining_value = random.uniform(0, 1)
 
         # weights for turn over decision
         # threshold for discarding a drawn card
         self.discard_thresh = random.uniform(0, 1)
+        # weight for the advantage of keeping over discarding and revealing
+        self.w_keep_advantage = random.uniform(0, 1)
 
     def __iter__(self):
         return iter(vars(self))

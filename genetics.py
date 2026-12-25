@@ -56,7 +56,7 @@ def select_fittest(pop, k=5) -> Genome:
     return max(random.sample(pop, k), key=lambda g: g.fitness)
 
 
-def evolve(pop_size=50, generations=20):
+def evolve(pop_size=50, generations=30):
     start_genome: Genome = load_latest_genome(19)
     population = [start_genome for _ in range(pop_size)]
 

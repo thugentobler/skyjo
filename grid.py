@@ -93,63 +93,33 @@ class Grid:
     # Function for the genome to evaluate potential moves based on different criteria
 
     def _gain(self, card: Card) -> NDArray[np.float64]:
-        gains = np.full((ROWS, COLS), card.value, dtype=np.float64)
         values = self._values(with_face_down=True)
-        return gains - values
+        return values - card.value
 
     def _match(self, card: Card) -> NDArray[np.int64]:
-        cards_match = self._grid_cards == card
-        return (cards_match & self._grid_face_up).astype(np.int64)
+        matches = (self._values(False) == card.value).astype(np.int64)
+        return np.sum(matches, axis=0, keepdims=True) - matches
 
     def _col_bonus(self, card: Card) -> NDArray[np.int64]:
-        col_bonus = np.zeros((ROWS, COLS), dtype=np.int64)
-        for col in range(COLS):
-            for row in range(ROWS):
-                temp = self._grid_cards.copy()
-                temp[row, col] = card
-                cards_of_col = [temp[r, col] for r in range(ROWS)]
-                if (
-                    self.columns_active[col]
-                    and all(card is not None for card in cards_of_col)
-                    and all(
-                        self._grid_face_up[r, col]
-                        for r in range(ROWS)
-                        if r != row
-                    )
-                    and len(
-                        {
-                            card.value
-                            for card in cards_of_col
-                            if card is not None
-                        }
-                    )
-                    == 1
-                ):
-                    col_bonus[row, col] = 1
-        return col_bonus
+        matches = self._values(False) == card.value
+        others = np.sum(matches, axis=0, keepdims=True) - matches
+        return ((others == ROWS - 1) & self.columns_active).astype(np.int64)
 
-    def _reveal(self, card: Card) -> NDArray[np.int64]:
-        return np.where(self._grid_face_up, 1, 0)
+    def _reveal(self) -> NDArray[np.int64]:
+        return self.face_down_and_active.astype(np.int64)
 
     def _breaks_match(self, card: Card) -> NDArray[np.int64]:
-        cards_match = self._grid_cards == card
-        return ((~cards_match) & self._grid_face_up).astype(np.int64)
-
-    def _gain_next_player(
-        self, card: Card, next_player_grid: NDArray[np.float64]
-    ) -> NDArray[np.int64]:
-        gains = np.zeros((ROWS, COLS), dtype=np.int64)
-        for row, col in np.ndindex(self._grid_cards.shape):
-            discard_card = self._grid_cards[row, col]
-            temp = next_player_grid.copy()
-            temp[row, col] = (
-                discard_card.value
-                if isinstance(discard_card, Card)
-                else EXPECTED_CARD_VALUE
-            )
-            if np.all(temp[:, col] != EXPECTED_CARD_VALUE):
-                gains[row, col] = 1
-        return gains
+        values = self._values(False)
+        result = np.zeros((ROWS, COLS), dtype=np.int64)
+        for row, col in np.ndindex(values.shape):
+            if (
+                self.face_up_and_active[row, col]
+                and values[row, col] != card.value
+            ):
+                result[row, col] = np.count_nonzero(
+                    values[:, col] == values[row, col]
+                ) - 1
+        return result
 
     def _values(self, with_face_down: bool = True) -> NDArray[np.float64]:
         if with_face_down:

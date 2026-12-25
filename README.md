@@ -94,6 +94,16 @@ next-game or start-again choices, plus an option to quit. Once a player reaches
 The game yields requests for both human and AI decisions. `cli.py` handles
 human input, while `ai.py` answers AI requests using the player's genome.
 `BaselinePlayer` uses a simpler strategy.
+The genome includes weights for creating column pairs, the points removed by a
+completed column, the risk of finishing behind an opponent, and adjusting
+hidden-card expectations from public cards. It also weights the estimated
+advantage of keeping a drawn card versus discarding it and revealing a hidden
+card. Discard values are evaluated against the next player's visible grid;
+unknown cards are estimated rather than inspected.
+
+Existing genome files load with new weights set to zero, but corrections to
+gain, matching, reveal, and discard evaluation change the meaning of existing
+weights. Retrain genomes to tune them for the updated decision logic.
 The terminal shows each drawn card and each player's chosen action or position
 once, including AI turns. It displays the board before every turn and again
 at the end of the game.
