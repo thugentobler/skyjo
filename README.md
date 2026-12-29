@@ -109,3 +109,11 @@ once, including AI turns. It displays the board before every turn and again
 at the end of the game.
 Some genome strategies can repeatedly replace face-up cards and may not finish
 a game; the game does not currently enforce a turn limit.
+
+Run genetic training with `python genetics.py`. Each generation evaluates 50
+genomes against the selected opponent over 200 games each, so it can take a
+while. Progress is printed as each genome finishes. During training only, a
+player that has made 20 consecutive moves without revealing a card must choose
+a face-down card on its next placement if one remains; this prevents stalled
+games and affects the resulting fitness scores. Interactive games keep the
+normal rules.

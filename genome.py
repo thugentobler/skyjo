@@ -92,7 +92,7 @@ def load_latest_genome(gen: int | None = None) -> Genome:
         return int(match.group(1)) if match else -1
 
     if gen is not None:
-        files = [f for f in files if get_generation(f) == gen]
+        files = [f for f in files if get_generation(f) <= gen]
 
     latest_file = max(files, key=get_generation)
     print(f"Loading genome from file: {latest_file}")
