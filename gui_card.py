@@ -181,19 +181,99 @@ class GuiCard:
                     render_size[1],
                 ),
             )
-        surface = surface.premul_alpha()
-        surface = pygame.transform.rotate(surface, self.angle)
+        _blit_card(screen, surface, self.angle, self.rect.center)
+
+
+def _blit_card(
+    screen: pygame.Surface,
+    surface: pygame.Surface,
+    angle: float,
+    center: tuple[float, float],
+) -> None:
+    """Rotate and downscale a card rendered at _RENDER_SCALE, then blit it."""
+    surface = surface.premul_alpha()
+    surface = pygame.transform.rotate(surface, angle)
+    surface = pygame.transform.smoothscale(
+        surface,
+        (
+            max(1, round(surface.get_width() / _RENDER_SCALE)),
+            max(1, round(surface.get_height() / _RENDER_SCALE)),
+        ),
+    )
+    screen.blit(
+        surface,
+        surface.get_rect(center=(round(center[0]), round(center[1]))),
+        special_flags=pygame.BLEND_PREMULTIPLIED,
+    )
+
+
+class CardFlight:
+    """A card moving from one card view to another."""
+
+    duration = 0.45
+
+    def __init__(
+        self,
+        card: Card,
+        start: GuiCard,
+        end: GuiCard,
+        *,
+        reveal: bool = False,
+    ):
+        self.card = card
+        self.target = end
+        self.reveal = reveal
+        self.elapsed = 0.0
+        self._start_center = pygame.Vector2(start.rect.center)
+        self._end_center = pygame.Vector2(end.rect.center)
+        self._start_size = pygame.Vector2(_card_size(start.rect.size))
+        self._end_size = pygame.Vector2(_card_size(end.rect.size))
+        self._start_angle = start.angle
+        self._end_angle = end.angle
+
+    @property
+    def done(self) -> bool:
+        return self.elapsed >= self.duration
+
+    def update(self, dt: float) -> None:
+        self.elapsed += dt
+
+    def draw(self, screen: pygame.Surface) -> None:
+        progress = min(1.0, self.elapsed / self.duration)
+        progress = progress * progress * (3 - 2 * progress)
+        size = self._start_size.lerp(self._end_size, progress)
+        # Render at one fixed size so the SVG is not re-rendered every frame.
+        largest = max(self._start_size, self._end_size, key=lambda s: s.y)
+        render_size = (
+            int(largest.x) * _RENDER_SCALE,
+            int(largest.y) * _RENDER_SCALE,
+        )
+
+        width = size.x
+        face_up = True
+        if self.reveal:
+            width *= abs(math.cos(math.pi * progress))
+            face_up = progress >= 0.5
+        if face_up:
+            surface = _front(
+                self.card.value, self.card.color.value, render_size
+            )
+        else:
+            surface = _back(render_size)
         surface = pygame.transform.smoothscale(
             surface,
             (
-                max(1, round(surface.get_width() / _RENDER_SCALE)),
-                max(1, round(surface.get_height() / _RENDER_SCALE)),
+                max(1, round(width * _RENDER_SCALE)),
+                max(1, round(size.y * _RENDER_SCALE)),
             ),
         )
-        screen.blit(
+        center = self._start_center.lerp(self._end_center, progress)
+        _blit_card(
+            screen,
             surface,
-            surface.get_rect(center=self.rect.center),
-            special_flags=pygame.BLEND_PREMULTIPLIED,
+            self._start_angle
+            + (self._end_angle - self._start_angle) * progress,
+            (center.x, center.y),
         )
 
 
@@ -223,6 +303,11 @@ class GuiGrid:
             for _ in range(ROWS)
         ]
         self._animation: _ColumnAnimation | None = None
+        # Positions left empty while a card is flying to or from them.
+        self.hidden: set[tuple[int, int]] = set()
+
+    def card_view(self, row: int, col: int) -> GuiCard:
+        return self._cards[row][col]
 
     @property
     def animating(self) -> bool:
@@ -251,6 +336,11 @@ class GuiGrid:
         self._animation = _ColumnAnimation(
             col, list(cards), columns, destination.copy()
         )
+
+    def delay_removal(self, delay: float) -> None:
+        if self._animation is None:
+            raise ValueError("There is no column removal to delay")
+        self._animation.elapsed = -delay
 
     def update(self, dt: float) -> None:
         if not math.isfinite(dt) or dt < 0:
@@ -316,13 +406,16 @@ class GuiGrid:
                 view.rect = card_rect(position, row)
                 view.card = card
                 view.face_up = card is not None
-                view.draw(screen)
+                if (row, col) not in self.hidden:
+                    view.draw(screen)
 
         if animation is not None and animation.elapsed < (
             self.stack_time + self.discard_time
         ):
             col_position = animation.columns.index(animation.col)
-            stack_progress = min(1.0, animation.elapsed / self.stack_time)
+            stack_progress = max(
+                0.0, min(1.0, animation.elapsed / self.stack_time)
+            )
             discard_progress = max(
                 0.0, (animation.elapsed - self.stack_time) / self.discard_time
             )
@@ -360,4 +453,5 @@ class GuiGrid:
                 view.rect = current
                 view.card = card
                 view.face_up = True
-                view.draw(screen)
+                if (row, animation.col) not in self.hidden:
+                    view.draw(screen)

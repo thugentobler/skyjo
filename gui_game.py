@@ -20,7 +20,7 @@ from game_elements import (
     yellow,
 )
 from genome import load_latest_genome
-from gui_card import GuiCard, GuiGrid
+from gui_card import CardFlight, GuiCard, GuiGrid
 from player import Player, UserPlayer
 
 logger = logging.getLogger(__name__)
@@ -88,17 +88,12 @@ class ScreenState(Enum):
 
 
 class GuiGame:
-    ai_choice_ms = 1500
-    ai_result_ms = 1000
-    popup_hold_frames = 20
+    popup_hold_frames = 30
     popup_fade_frames = 15
     good_swap_difference = 10
 
     def __init__(self, debug: bool = False):
-        if debug:
-            self.ai_choice_ms = 0
-            self.ai_result_ms = 0
-
+        self.debug = debug
         self.state = ScreenState.MENU
 
         self.event_handlers = {
@@ -255,7 +250,10 @@ class GuiGame:
             self.error = ""
             self.start_game()
         else:
-            self.error = f"Enter a number from 0 to {8 - self.human_players} and ensure total players >= 2."
+            self.error = (
+                f"Enter a number from 0 to {8 - self.human_players} "
+                "and ensure total players >= 2."
+            )
 
     def start_game(self):
         self.state = ScreenState.RUN
@@ -276,11 +274,7 @@ class GuiGame:
         self.game_finished = False
         self.show_scoreboard = False
         self.confetti_particles: list[ConfettiPiece] = []
-        self.ai_request: Request | None = None
-        self.ai_answer: Answer | None = None
-        self.ai_applied = False
-        self.ai_started = 0
-        self.last_game_event: Event | None = None
+        self.flights: list[CardFlight] = []
         self.popup: pygame.Surface | None = None
         self.popup_frame = 0
 
@@ -302,70 +296,41 @@ class GuiGame:
         self.gen = self.game.play()
         self.msg = next(self.gen)
 
-    def update_game(self):
-        for grid_view in self.grid_views:
-            grid_view.update(self.clock.get_time() / 1000)
+    @property
+    def animating(self) -> bool:
+        return bool(self.flights) or any(
+            grid_view.animating for grid_view in self.grid_views
+        )
 
-        if self.game_finished and self.ai_request is None:
+    def update_game(self):
+        # A huge time step finishes every animation on the next frame.
+        dt = 60.0 if self.debug else self.clock.get_time() / 1000
+        for grid_view in self.grid_views:
+            grid_view.update(dt)
+        for flight in self.flights:
+            flight.update(dt)
+        self.flights = [flight for flight in self.flights if not flight.done]
+        if not self.flights:
+            for grid_view in self.grid_views:
+                grid_view.hidden.clear()
+
+        if self.animating:
             return
 
-        if self.ai_request is not None:
-            elapsed = pygame.time.get_ticks() - self.ai_started
-            if not self.ai_applied and elapsed >= self.ai_choice_ms:
-                if self.ai_answer is None:
-                    raise ValueError("AI action is missing its answer")
-                self.send_answer(self.ai_answer)
-                if (
-                    isinstance(self.msg, Event)
-                    and self.msg.phase == Phase.COLUMN_REMOVED
-                ):
-                    player = self.msg.data["player"]
-                    grid_view = self.grid_views[
-                        self.game.players.index(player)
-                    ]
-                    grid_view.animate_removal(
-                        self.msg.data["col"],
-                        self.msg.data["cards"],
-                        self.discard_pile_rect,
-                    )
-                    self.last_game_event = self.msg
-                self.ai_applied = True
-                self.ai_started = pygame.time.get_ticks()
-            elif self.ai_applied and elapsed >= self.ai_result_ms:
-                self.ai_request = None
-                self.ai_answer = None
+        if self.game_finished:
             return
 
         if isinstance(self.msg, Request):
+            # A human request stays unchanged until there is input.
             if not self.msg.player.is_user:
-                self.ai_request = self.msg
-                self.ai_answer = choose_ai(self.msg, self.game)
-                self.ai_applied = False
-                self.ai_started = pygame.time.get_ticks()
-            # Human request: leave self.msg unchanged and wait for input.
+                self.send_answer(choose_ai(self.msg, self.game))
         elif self.msg.phase == Phase.FINAL_SCORE:
             self.match.record_round()
             self.game_finished = True
             self.create_scoreboard()
         else:
-            if self.msg.phase == Phase.COLUMN_REMOVED:
-                player = self.msg.data["player"]
-                if not player.is_user:
-                    grid_view = self.grid_views[
-                        self.game.players.index(player)
-                    ]
-                    if self.last_game_event is not self.msg:
-                        grid_view.animate_removal(
-                            self.msg.data["col"],
-                            self.msg.data["cards"],
-                            self.discard_pile_rect,
-                        )
-                        self.last_game_event = self.msg
-                    if grid_view.animating:
-                        return
-            self.last_game_event = self.msg
             try:
-                self.msg = next(self.gen)
+                self.advance()
             except StopIteration:
                 self.game_finished = True
 
@@ -401,8 +366,8 @@ class GuiGame:
             return
         if (
             self.game_finished
-            or self.ai_request is not None
             or not isinstance(self.msg, Request)
+            or self.animating
         ):
             return
         if not self.msg.player.is_user:
@@ -501,17 +466,115 @@ class GuiGame:
         self.popup_frame += 1
 
     def send_answer(self, answer):
+        request = self.msg
+        if not isinstance(request, Request):
+            raise TypeError("Cannot answer a game event")
         try:
-            self.msg = self.gen.send(answer)
-            if (
-                isinstance(self.msg, Event)
-                and self.msg.phase == Phase.CARD_PLACED
-            ):
-                self.check_good_swap(self.msg)
-                # Advance right away so a column removal can follow directly.
-                self.msg = next(self.gen)
+            self.advance(answer)
         except StopIteration:
             self.game_finished = True
+            return
+        self.animate_answer(request, answer)
+
+    def advance(self, answer: Answer | None = None):
+        self.msg = next(self.gen) if answer is None else self.gen.send(answer)
+        # Start right away, before the removed column disappears on screen.
+        if (
+            isinstance(self.msg, Event)
+            and self.msg.phase == Phase.COLUMN_REMOVED
+        ):
+            player = self.msg.data["player"]
+            self.grid_views[self.game.players.index(player)].animate_removal(
+                self.msg.data["col"],
+                self.msg.data["cards"],
+                self.discard_pile_rect,
+            )
+
+    def animate_answer(self, request: Request, answer: Answer):
+        """Fly the cards that were moved by the answer to a request."""
+        # A human sees a card drawn from the deck enlarged.
+        held_view = (
+            self.drawn_card_view
+            if request.player.is_user
+            and request.phase == Phase.KEEP_OR_DISCARD
+            else self.drawn_card_overlay
+        )
+        if isinstance(self.msg, Event) and self.msg.phase == Phase.CARD_DRAWN:
+            from_deck = answer == Action.DRAW_FROM_DECK
+            target = (
+                self.drawn_card_view
+                if from_deck and request.player.is_user
+                else self.drawn_card_overlay
+            )
+            self.flights.append(
+                CardFlight(
+                    self.msg.data["card"],
+                    self.deck_view if from_deck else self.discard_pile_view,
+                    target,
+                    reveal=from_deck,
+                )
+            )
+        elif (
+            isinstance(self.msg, Event) and self.msg.phase == Phase.CARD_PLACED
+        ):
+            self.check_good_swap(self.msg)
+            row, col = self.msg.data["position"]
+            grid_view = self.grid_views[
+                self.game.players.index(request.player)
+            ]
+            cell = grid_view.card_view(row, col)
+            grid_view.hidden.add((row, col))
+            # The cell still has the face from before the card was replaced.
+            self.flights += [
+                CardFlight(
+                    self.msg.data["replaced_card"],
+                    cell,
+                    self.discard_pile_view,
+                    reveal=not cell.face_up,
+                ),
+                CardFlight(
+                    self.msg.data["card"], self.drawn_card_overlay, cell
+                ),
+            ]
+        elif request.phase == Phase.CHOOSE_FACE_DOWN_CARD:
+            self.animate_reveal(request, answer)
+        elif request.card is not None:
+            if answer == Action.DISCARD:
+                self.flights.append(
+                    CardFlight(request.card, held_view, self.discard_pile_view)
+                )
+            elif (
+                answer == Action.KEEP
+                and held_view is not self.drawn_card_overlay
+            ):
+                self.flights.append(
+                    CardFlight(
+                        request.card, held_view, self.drawn_card_overlay
+                    )
+                )
+
+    def animate_reveal(self, request: Request, position: Answer):
+        """Flip a revealed card in place, before any column removal."""
+        if not isinstance(position, tuple):
+            raise TypeError("A revealed card needs a grid position")
+        row, col = position
+        grid_view = self.grid_views[self.game.players.index(request.player)]
+        removed = None
+        if (
+            isinstance(self.msg, Event)
+            and self.msg.phase == Phase.COLUMN_REMOVED
+        ):
+            removed = self.msg.data["cards"]
+        card = (
+            request.player.grid[row, col] if removed is None else removed[row]
+        )
+        if card is None:
+            raise ValueError("A revealed card must be face up")
+        if removed is not None:
+            grid_view.delay_removal(CardFlight.duration)
+        cell = grid_view.card_view(row, col)
+        grid_view.hidden.add((row, col))
+        self.flights.append(CardFlight(card, cell, cell, reveal=True))
 
     def answer_from_click(self, pos, request: Request) -> Answer | None:
         if not request.player.is_user:
@@ -640,7 +703,6 @@ class GuiGame:
             isinstance(self.msg, Event)
             and self.msg.phase == Phase.FINAL_SCORE
             and self.game_finished
-            and self.ai_request is None
         )
         show_final_scores = round_finished and self.show_scoreboard
 
@@ -659,11 +721,15 @@ class GuiGame:
             self.table.center = table_center
 
         # Draw Deck and Discard Pile
-        if self.game.discard_pile.count:
+        # Keep showing the old top card until flying cards have landed.
+        incoming = sum(
+            flight.target is self.discard_pile_view for flight in self.flights
+        )
+        if self.game.discard_pile.count and not incoming:
             self.discard_pile_view.card = self.game.discard_pile.top_card
         for view, count in (
             (self.deck_view, self.game.deck.count),
-            (self.discard_pile_view, self.game.discard_pile.count),
+            (self.discard_pile_view, self.game.discard_pile.count - incoming),
         ):
             if count and not round_finished:
                 depth = 14 * (count - 1) // (TOTAL_CARDS - 1)
@@ -671,7 +737,9 @@ class GuiGame:
                     view.draw_stack(self.screen, max(2, depth))
                 view.draw(self.screen)
 
-        pile_bounds = self.deck_rect.union(self.discard_pile_rect).inflate(16, 32)
+        pile_bounds = self.deck_rect.union(self.discard_pile_rect).inflate(
+            16, 32
+        )
         for rect, label, count in (
             (self.deck_rect, "Deck", self.game.deck.count),
             (self.discard_pile_rect, "Discard", self.game.discard_pile.count),
@@ -697,7 +765,9 @@ class GuiGame:
                 (left, top),
             ]
             if self.game.n_players == 5:
-                hand_centers.insert(0, (table_center[0] + 500, table_center[1]))
+                hand_centers.insert(
+                    0, (table_center[0] + 500, table_center[1])
+                )
         elif self.game.n_players <= 5:
             hand_centers = [
                 (
@@ -746,27 +816,33 @@ class GuiGame:
             name_rect = name.get_rect(
                 midbottom=(hand_rect.centerx, hand_rect.top - name_gap)
             )
-            hand_bounds = hand_rect.union(self.game_info_background_rect(name_rect))
+            hand_bounds = hand_rect.union(
+                self.game_info_background_rect(name_rect)
+            )
             if hand_bounds.colliderect(pile_bounds):
                 if hand_bounds.centerx < pile_bounds.centerx:
                     hand_rect.x -= hand_bounds.right - pile_bounds.left + 8
                 else:
                     hand_rect.x += pile_bounds.right - hand_bounds.left + 8
-                name_rect.midbottom = (hand_rect.centerx, hand_rect.top - name_gap)
+                name_rect.midbottom = (
+                    hand_rect.centerx,
+                    hand_rect.top - name_gap,
+                )
             grid_view.draw(self.screen)
             self.draw_game_info(name, name_rect)
 
-        if self.ai_request is not None:
-            self.draw_ai_action()
-        else:
-            self.draw_hover_highlight()
+        self.draw_hover_highlight()
 
+        # A human's card under keep-or-discard is shown enlarged below instead.
         if (
             not self.game_finished
+            and not self.flights
             and isinstance(self.msg, Request)
-            and self.msg.player.is_user
-            and self.msg.phase == Phase.CHOOSE_POSITION
             and self.msg.card is not None
+            and not (
+                self.msg.player.is_user
+                and self.msg.phase == Phase.KEEP_OR_DISCARD
+            )
         ):
             self.drawn_card_overlay.card = self.msg.card
             self.drawn_card_overlay.draw(self.screen)
@@ -788,6 +864,9 @@ class GuiGame:
             self.drawn_card_view.card = self.msg.card
             self.drawn_card_view.draw(self.screen)
 
+        for flight in self.flights:
+            flight.draw(self.screen)
+
         if self.game.is_final_round and not self.game_finished:
             message = font.render("Last round!", True, "black")
             self.screen.blit(message, message.get_rect(center=(640, 40)))
@@ -807,6 +886,7 @@ class GuiGame:
             self.game_finished
             or not isinstance(self.msg, Request)
             or not self.msg.player.is_user
+            or self.animating
         ):
             return
 
@@ -845,33 +925,19 @@ class GuiGame:
     def draw_game_status(self):
         if self.game_finished:
             lines = ("Round over.", "Select Show scores.")
-        elif self.ai_request is not None:
-            if self.ai_answer is None:
-                raise ValueError("AI action is missing its answer")
-            actions = {
-                Action.DRAW_FROM_DECK: ("Drawing from", "the deck."),
-                Action.DRAW_FROM_DISCARD: (
-                    "Drawing from",
-                    "the discard pile.",
-                ),
-                Action.KEEP: ("Keeping the", "drawn card."),
-                Action.DISCARD: ("Discarding the", "drawn card."),
-            }
-            if isinstance(self.ai_answer, tuple):
-                if self.ai_request.phase == Phase.CHOOSE_FACE_DOWN_CARD:
-                    action = ("Revealing a card", "in their grid.")
-                else:
-                    action = ("Replacing a card", "in their grid.")
-            else:
-                action = actions[self.ai_answer]
-            lines = (f"{self.ai_request.player.name}'s turn", *action)
-        elif (
-            isinstance(self.msg, Event)
-            and self.msg.phase == Phase.COLUMN_REMOVED
+        elif isinstance(self.msg, Event) and self.msg.phase in (
+            Phase.CARD_DRAWN,
+            Phase.CARD_PLACED,
+            Phase.COLUMN_REMOVED,
         ):
+            descriptions = {
+                Phase.CARD_DRAWN: "Drawing a card.",
+                Phase.CARD_PLACED: "Placing the card.",
+                Phase.COLUMN_REMOVED: "Removing a column.",
+            }
             lines = (
                 f"{self.msg.data['player'].name}'s turn",
-                "Removing a column.",
+                descriptions[self.msg.phase],
             )
         elif isinstance(self.msg, Request):
             player = self.msg.player
@@ -915,43 +981,6 @@ class GuiGame:
         for index, line in enumerate(lines[1:]):
             text = self.status_body_font.render(line, True, (63, 67, 78))
             self.screen.blit(text, (panel.x + 14, panel.y + 53 + index * 22))
-
-    def draw_ai_action(self):
-        request = self.ai_request
-        answer = self.ai_answer
-        if request is None or answer is None:
-            raise ValueError("AI action is incomplete")
-
-        card = request.card
-        if self.ai_applied and isinstance(self.msg, Event):  # noqa: SIM102
-            if self.msg.phase == Phase.CARD_DRAWN:
-                card = self.msg.data["card"]
-        if card is not None:
-            self.drawn_card_overlay.card = card
-            self.drawn_card_overlay.draw(self.screen)
-
-        target = None
-        if isinstance(answer, tuple):
-            _, col = answer
-            if request.player.grid.is_active(col):
-                target = self.option_rect(answer, request)
-        elif answer in (Action.DRAW_FROM_DECK, Action.DRAW_FROM_DISCARD):
-            target = self.option_rect(answer, request)
-        elif card is not None:
-            target = self.drawn_card_overlay.rect
-
-        if target is not None and target.width and target.height:
-            pulse = (pygame.time.get_ticks() - self.ai_started) / 200
-            color = pygame.Color("gold").lerp(
-                "white", (math.sin(pulse) + 1) / 2
-            )
-            pygame.draw.rect(
-                self.screen,
-                color,
-                target.inflate(8, 8),
-                width=3,
-                border_radius=5,
-            )
 
     def create_scoreboard(self):
         rows = [
@@ -1000,9 +1029,7 @@ class GuiGame:
 
         for piece in self.confetti_particles:
             piece.y += piece.speed * delta
-            piece.x = (
-                piece.x + piece.drift * delta
-            ) % self.screen.get_width()
+            piece.x = (piece.x + piece.drift * delta) % self.screen.get_width()
             if piece.y > self.screen.get_height():
                 piece.y = random.uniform(-30, -8)
                 piece.x = random.uniform(0, self.screen.get_width())
@@ -1049,8 +1076,9 @@ class GuiGame:
                 for player, total in zip(self.match.players, self.match.totals)
                 if total == best
             ]
+            title = "Winners" if len(winners) != 1 else "Winner"
             winner_text = self.winner_font.render(
-                f"Winner{'s' if len(winners) != 1 else ''}: {', '.join(winners)}",
+                f"{title}: {', '.join(winners)}",
                 True,
                 pygame.Color(f"#{red.value}"),
             )
@@ -1147,7 +1175,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Skip delays before and after AI actions",
+        help="Finish all animations instantly",
     )
     args = parser.parse_args()
 

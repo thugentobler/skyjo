@@ -17,9 +17,9 @@ Genome JSON files are ignored by Git, so they must be present locally before
 building. The executable starts without a console, so terminal logs are not
 visible.
 
-Run the GUI with `python gui_game.py`. Pass `--debug` to skip the delays before
-and after AI actions: `python gui_game.py --debug`. Mouse presses, keyboard
-presses, screen changes, and window closing are logged with timestamps to the
+Run the GUI with `python gui_game.py`. Pass `--debug` to finish all animations
+instantly: `python gui_game.py --debug`. Mouse presses, keyboard presses,
+screen changes, and window closing are logged with timestamps to the
 terminal. The window icon uses `graphics/app_icon.png`.
 Mouse entries include the name of the button under the pointer, if any.
 In AI setup, type a count into the field or use the arrow buttons or arrow keys,
@@ -36,8 +36,11 @@ to a font file, for example `r"C:\Windows\Fonts\arial.ttf"`. Optionally set
 for bold text if no bold file is specified. With `None`, pygame and pygame_gui
 use their respective default fonts. Font sizes are configured alongside these
 settings and in `SCORE_THEME` for the scoreboard.
-AI turns pause to show each choice, highlight its target, and display the drawn
-card. Matching AI columns animate as they move to the discard pile.
+AI players move without pausing; the animations show what they do. Drawn cards
+fly to the spot above the piles and from there into a grid or
+onto the discard pile, as does a replaced card. Revealed cards flip over.
+Matching columns animate as
+they move to the discard pile. Input waits until the animations have finished.
 After each round, all remaining cards are revealed. Choose Show scores to see
 the round scores and cumulative totals.
 The GUI uses `pygame_gui` with pygame-ce for the scoreboard.
@@ -82,7 +85,7 @@ Each frame, call `grid_view.update(dt)` with elapsed seconds and then
 advancing the game. The cards stack, move to the discard pile, and the
 remaining columns slide together without changing their size or spacing.
 The game has already added the removed cards to the discard pile when it
-emits the event. The current game screen animates AI column removals.
+emits the event. The current game screen animates all column removals.
 
 Run the terminal game with `python cli.py`. Enter the number of human and AI
 players when prompted. Grid positions are entered as zero-based `row,column`
