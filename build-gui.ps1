@@ -16,6 +16,7 @@ Push-Location $root
 try {
     & $python -m PyInstaller --onedir --windowed --name Skyjo `
         --specpath build `
+        --icon (Join-Path $root 'graphics\app_icon.png') `
         --add-data "$(Join-Path $root 'graphics\background.png'):graphics" `
         --add-data "$(Join-Path $root 'graphics\logo.png'):graphics" `
         --add-data "$(Join-Path $root 'graphics\app_icon.png'):graphics" `

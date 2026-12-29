@@ -15,12 +15,13 @@ The result is `dist\Skyjo\Skyjo.exe`. Distribute the entire `dist\Skyjo`
 folder: it includes the game, graphics, and the contents of `genomes`.
 Genome JSON files are ignored by Git, so they must be present locally before
 building. The executable starts without a console, so terminal logs are not
-visible.
+visible. The executable and game window use `graphics/app_icon.png` as their
+icon.
 
 Run the GUI with `python gui_game.py`. Pass `--debug` to finish all animations
 instantly: `python gui_game.py --debug`. Mouse presses, keyboard presses,
 screen changes, and window closing are logged with timestamps to the
-terminal. The window icon uses `graphics/app_icon.png`.
+terminal.
 Mouse entries include the name of the button under the pointer, if any.
 In AI setup, type a count into the field or use the arrow buttons or arrow keys,
 then select Continue or press Enter.
