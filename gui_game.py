@@ -1,9 +1,13 @@
 import argparse
 import logging
 import math
+import multiprocessing
+import os
 import random
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from enum import Enum, auto
+from functools import partial
 from pathlib import Path
 
 import pygame
@@ -20,7 +24,16 @@ from game_elements import (
     yellow,
 )
 from genome import load_latest_genome
-from gui_card import CardFlight, GuiCard, GuiGrid
+from gui_card import (
+    CardFlight,
+    CardJob,
+    CardPixels,
+    GuiCard,
+    GuiGrid,
+    add_prepared_card,
+    card_jobs,
+    render_card,
+)
 from player import Player, UserPlayer
 
 logger = logging.getLogger(__name__)
@@ -34,6 +47,10 @@ STATUS_TITLE_FONT_SIZE = 32
 WINNER_FONT_SIZE = 44
 SCORE_FONT_NAME = "skyjo" if UI_FONT_PATH else "noto_sans"
 TOTAL_CARDS = sum(CARD_DISTRIBUTION.values())
+GRID_SIZE = (200, 240)
+PILE_CARD_SIZE = (80, 100)
+DRAWN_CARD_SIZE = (180, 280)
+OVERLAY_CARD_SIZE = (60, 90)
 CONFETTI_COLORS = tuple(
     pygame.Color(f"#{color.value}")
     for color in (blue, light_blue, green, yellow, red)
@@ -95,6 +112,7 @@ class GuiGame:
     def __init__(self, debug: bool = False):
         self.debug = debug
         self.state = ScreenState.MENU
+        self.card_loading: list[Future[CardPixels]] = []
 
         self.event_handlers = {
             ScreenState.MENU: self.handle_menu_event,
@@ -166,6 +184,14 @@ class GuiGame:
         self.error = ""
         self.running = True
         self.game_finished = False
+
+        # Load once, rather than loading the image every frame.
+        background_path = Path(__file__).parent / "graphics/background.png"
+        background = pygame.image.load(background_path).convert()
+        self.background = pygame.transform.smoothscale(background, (1280, 720))
+
+        executor = self.load_cards_in_background()
+
         while self.running:
             for event in pygame.event.get():
                 self.log_event(event)
@@ -185,11 +211,8 @@ class GuiGame:
                 self.update_game()
 
             # Draw background and title if not in game run state
-            background_path = Path(__file__).parent / "graphics/background.png"
-            background = pygame.image.load(background_path).convert_alpha()
-            background = pygame.transform.smoothscale(background, (1280, 720))
             self.screen.fill("gray")
-            self.screen.blit(background, (0, 0))
+            self.screen.blit(self.background, (0, 0))
             if self.state != ScreenState.RUN:
                 self.screen.blit(title, self.title_rect)
             self.draw_handlers[self.state](font)
@@ -197,7 +220,47 @@ class GuiGame:
             pygame.display.flip()
             self.clock.tick(60)
 
+        executor.shutdown(wait=False, cancel_futures=True)
         pygame.quit()
+
+    def load_cards_in_background(self) -> ProcessPoolExecutor:
+        """Render all cards in other processes so the menu stays responsive."""
+        # Leave one core free for the game itself.
+        workers = max(1, min(4, (os.cpu_count() or 2) - 1))
+        executor = ProcessPoolExecutor(max_workers=workers)
+
+        def store(job: CardJob, future: Future[CardPixels]) -> None:
+            if future.cancelled():
+                return
+            error = future.exception()
+            if error is None:
+                add_prepared_card(job, future.result())
+            else:
+                # The card is then rendered when it is first drawn.
+                logger.warning("Could not preload card %s: %s", job, error)
+
+        self.card_loading = []
+        for job in card_jobs(
+            GRID_SIZE,
+            [PILE_CARD_SIZE, DRAWN_CARD_SIZE, OVERLAY_CARD_SIZE],
+        ):
+            future = executor.submit(render_card, job)
+            future.add_done_callback(partial(store, job))
+            self.card_loading.append(future)
+        return executor
+
+    def wait_for_cards(self):
+        if all(future.done() for future in self.card_loading):
+            return
+        self.screen.blit(self.background, (0, 0))
+        loading = self.status_title_font.render(
+            "Loading cards...", True, "black"
+        )
+        self.screen.blit(loading, loading.get_rect(center=(640, 360)))
+        pygame.display.flip()
+        while not all(future.done() for future in self.card_loading):
+            pygame.event.pump()
+            pygame.time.wait(20)
 
     def buttons_for_state(self):
         if self.state == ScreenState.MENU:
@@ -256,6 +319,7 @@ class GuiGame:
             )
 
     def start_game(self):
+        self.wait_for_cards()
         self.state = ScreenState.RUN
         players: list[Player] = [
             UserPlayer(f"Player {i+1}") for i in range(self.human_players)
@@ -279,18 +343,18 @@ class GuiGame:
         self.popup_frame = 0
 
         self.grid_views = [
-            GuiGrid(pygame.Rect(0, 0, 200, 240), player.grid)
+            GuiGrid(pygame.Rect((0, 0), GRID_SIZE), player.grid)
             for player in self.game.players
         ]
-        self.deck_rect = pygame.Rect(565, 300, 80, 100)
-        self.discard_pile_rect = pygame.Rect(665, 300, 80, 100)
+        self.deck_rect = pygame.Rect((565, 300), PILE_CARD_SIZE)
+        self.discard_pile_rect = pygame.Rect((665, 300), PILE_CARD_SIZE)
         self.deck_view = GuiCard(self.deck_rect)
         self.discard_pile_view = GuiCard(self.discard_pile_rect, face_up=True)
         self.drawn_card_view = GuiCard(
-            pygame.Rect(550, 165, 180, 280), face_up=True
+            pygame.Rect((550, 165), DRAWN_CARD_SIZE), face_up=True
         )
         self.drawn_card_overlay = GuiCard(
-            pygame.Rect(610, 190, 60, 90), face_up=True
+            pygame.Rect((610, 190), OVERLAY_CARD_SIZE), face_up=True
         )
 
         self.gen = self.game.play()
@@ -1171,6 +1235,8 @@ class GuiGame:
 
 
 if __name__ == "__main__":
+    # Lets the packaged .exe start the card rendering processes.
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--debug",

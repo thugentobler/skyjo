@@ -10,13 +10,18 @@ from xml.etree import ElementTree
 import pygame
 import resvg_py
 
-from game_elements import Card
+from game_elements import CARD_DISTRIBUTION, Card
 from grid import COLS, ROWS, Grid
 
 _SVG = "{http://www.w3.org/2000/svg}"
 _TEMPLATE = Path(__file__).parent / "graphics" / "card_template.svg"
 _BACK_TEMPLATE = Path(__file__).parent / "graphics" / "card_back.svg"
 _RENDER_SCALE = 3
+
+CardJob = tuple[int | None, str, tuple[int, int]]
+CardPixels = tuple[bytes, tuple[int, int]]
+# Pixels rendered in the background that have not been turned into surfaces.
+_prepared: dict[CardJob, CardPixels] = {}
 
 
 @lru_cache(maxsize=64)
@@ -25,12 +30,11 @@ def _text_vertical_offset(svg: str, target_y: float) -> float:
     _, _, width, height = (
         float(value) for value in root.attrib["viewBox"].split()
     )
-    scale = _RENDER_SCALE
-    surface = _render(svg, (round(width * scale), round(height * scale)))
+    surface = _render(svg, (round(width), round(height)))
     bounds = surface.get_bounding_rect()
     if not bounds.height:
         raise ValueError("Card value did not render any visible text")
-    return target_y - (bounds.top + bounds.height / 2) / scale
+    return target_y - (bounds.top + bounds.height / 2)
 
 
 def _measure_text_offset(
@@ -51,6 +55,42 @@ def _measure_text_offset(
 @lru_cache(maxsize=1)
 def _template() -> str:
     return _TEMPLATE.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=32)
+def _texture(size: tuple[int, int]) -> pygame.Surface:
+    """Render the stained-glass pattern, which all card faces share."""
+    root = ElementTree.fromstring(_template())
+    pattern = _pattern_node(root)
+    for child in list(root):
+        if child is not pattern and child.tag not in (
+            f"{_SVG}style",
+            f"{_SVG}defs",
+        ):
+            root.remove(child)
+    return _render(ElementTree.tostring(root, encoding="unicode"), size)
+
+
+@lru_cache(maxsize=32)
+def _background(color: str, size: tuple[int, int]) -> pygame.Surface:
+    """Render the coloured card body with the pattern on it."""
+    root = ElementTree.fromstring(_template())
+    color_node = root.find(f"./{_SVG}rect[@x='38'][@y='36']")
+    if color_node is None:
+        raise ValueError("Card SVG template is missing its color")
+    color_node.set("fill", f"#{color}")
+    children = list(root)
+    root[:] = children[: children.index(_pattern_node(root))]
+    surface = _render(ElementTree.tostring(root, encoding="unicode"), size)
+    surface.blit(_texture(size), (0, 0))
+    return surface
+
+
+def _pattern_node(root: ElementTree.Element) -> ElementTree.Element:
+    pattern = root.find(f"./{_SVG}g[@clip-path='url(#inner)']")
+    if pattern is None:
+        raise ValueError("Card SVG template is missing its pattern")
+    return pattern
 
 
 @lru_cache(maxsize=1)
@@ -81,17 +121,17 @@ def _card_size(bounds: tuple[int, int]) -> tuple[int, int]:
 
 @lru_cache(maxsize=128)
 def _front(value: int, color: str, size: tuple[int, int]) -> pygame.Surface:
+    prepared = _prepared.pop((value, color, size), None)
+    if prepared is not None:
+        return pygame.image.frombytes(*prepared, "RGBA")
+
     root = ElementTree.fromstring(_template())
     value_node = root.find(f".//{_SVG}text[@id='value']")
-    color_node = root.find(f"./{_SVG}rect[@x='38'][@y='36']")
     uses = root.findall(f".//{_SVG}use")
-    if value_node is None or color_node is None or len(uses) != 4:
-        raise ValueError(
-            "Card SVG template is missing its value, color, or text uses"
-        )
+    if value_node is None or len(uses) != 4:
+        raise ValueError("Card SVG template is missing its value or text uses")
 
     value_node.text = str(value)
-    color_node.set("fill", f"#{color}")
     two_digits = len(str(value)) > 1
     for use in uses[:2]:
         use.set("font-size", "64" if two_digits else "92")
@@ -108,7 +148,20 @@ def _front(value: int, color: str, size: tuple[int, int]) -> pygame.Surface:
     for use in uses[2:]:
         use.set("y", str(float(use.attrib["y"]) + centre_offset))
 
-    return _render(ElementTree.tostring(root, encoding="unicode"), size)
+    # The numbers and ovals go on top of the shared background and pattern.
+    children = list(root)
+    split = children.index(_pattern_node(root))
+    definitions = [
+        child
+        for child in children[:split]
+        if child.tag in (f"{_SVG}style", f"{_SVG}defs")
+    ]
+    root[:] = definitions + children[split + 1 :]
+    surface = _background(color, size).copy()
+    surface.blit(
+        _render(ElementTree.tostring(root, encoding="unicode"), size), (0, 0)
+    )
+    return surface
 
 
 def _render(svg: str, size: tuple[int, int]) -> pygame.Surface:
@@ -118,7 +171,53 @@ def _render(svg: str, size: tuple[int, int]) -> pygame.Surface:
 
 @lru_cache(maxsize=32)
 def _back(size: tuple[int, int]) -> pygame.Surface:
+    prepared = _prepared.pop((None, "", size), None)
+    if prepared is not None:
+        return pygame.image.frombytes(*prepared, "RGBA")
     return _render(_BACK_TEMPLATE.read_text(encoding="utf-8"), size)
+
+
+def _grid_layout(size: tuple[int, int]) -> tuple[int, tuple[int, int]]:
+    """Return the gap between cards and the card size for a grid."""
+    width, height = size
+    gap = min(
+        max(1, min(width // COLS, height // ROWS) // 10),
+        (width - COLS) // (COLS - 1),
+        (height - ROWS) // (ROWS - 1),
+    )
+    return gap, _card_size(
+        (
+            (width - gap * (COLS - 1)) // COLS,
+            (height - gap * (ROWS - 1)) // ROWS,
+        )
+    )
+
+
+def card_jobs(
+    grid_size: tuple[int, int], card_bounds: list[tuple[int, int]]
+) -> list[CardJob]:
+    """List every card render the game needs; None stands for the back."""
+    faces = [(None, "")] + [
+        (card.value, card.color.value) for card in CARD_DISTRIBUTION
+    ]
+    jobs = []
+    for bounds in [_grid_layout(grid_size)[1], *card_bounds]:
+        width, height = _card_size(bounds)
+        render_size = (width * _RENDER_SCALE, height * _RENDER_SCALE)
+        jobs += [(value, color, render_size) for value, color in faces]
+    return jobs
+
+
+def render_card(job: CardJob) -> CardPixels:
+    """Render one card to raw pixels, which can cross process boundaries."""
+    value, color, size = job
+    surface = _back(size) if value is None else _front(value, color, size)
+    # The renderer keeps the aspect ratio, so the size can differ from the job.
+    return pygame.image.tobytes(surface, "RGBA"), surface.get_size()
+
+
+def add_prepared_card(job: CardJob, card: CardPixels) -> None:
+    _prepared[job] = card
 
 
 class GuiCard:
@@ -157,10 +256,16 @@ class GuiCard:
             )
 
     def draw(
-        self, screen: pygame.Surface, *, width: int | None = None
+        self,
+        screen: pygame.Surface,
+        *,
+        width: int | None = None,
+        source_size: tuple[int, int] | None = None,
     ) -> None:
+        """Draw the card; source_size reuses a render made for that size."""
         size = _card_size(self.rect.size)
-        render_size = (size[0] * _RENDER_SCALE, size[1] * _RENDER_SCALE)
+        source = size if source_size is None else _card_size(source_size)
+        render_size = (source[0] * _RENDER_SCALE, source[1] * _RENDER_SCALE)
         if self.face_up:
             if self.card is None:
                 raise ValueError("A face-up card requires a game card")
@@ -170,17 +275,17 @@ class GuiCard:
         else:
             surface = _back(render_size)
 
+        scaled_width = size[0]
         if width is not None and width != self.rect.width:
             if width <= 0:
                 raise ValueError("Card width must be positive")
-            surface = pygame.transform.scale(
-                surface,
-                (
-                    max(1, round(size[0] * width / self.rect.width))
-                    * _RENDER_SCALE,
-                    render_size[1],
-                ),
-            )
+            scaled_width = max(1, round(size[0] * width / self.rect.width))
+        target_size = (
+            scaled_width * _RENDER_SCALE,
+            size[1] * _RENDER_SCALE,
+        )
+        if target_size != surface.get_size():
+            surface = pygame.transform.scale(surface, target_size)
         _blit_card(screen, surface, self.angle, self.rect.center)
 
 
@@ -356,19 +461,7 @@ class GuiGrid:
         if self.rect.width < COLS or self.rect.height < ROWS:
             raise ValueError("Grid rectangle is too small to draw the cards")
 
-        gap = min(
-            max(
-                1, min(self.rect.width // COLS, self.rect.height // ROWS) // 10
-            ),
-            (self.rect.width - COLS) // (COLS - 1),
-            (self.rect.height - ROWS) // (ROWS - 1),
-        )
-        card_width, card_height = _card_size(
-            (
-                (self.rect.width - gap * (COLS - 1)) // COLS,
-                (self.rect.height - gap * (ROWS - 1)) // ROWS,
-            )
-        )
+        gap, (card_width, card_height) = _grid_layout(self.rect.size)
 
         def card_rect(col: float, row: int) -> pygame.Rect:
             return pygame.Rect(
@@ -454,4 +547,4 @@ class GuiGrid:
                 view.card = card
                 view.face_up = True
                 if (row, animation.col) not in self.hidden:
-                    view.draw(screen)
+                    view.draw(screen, source_size=(card_width, card_height))
