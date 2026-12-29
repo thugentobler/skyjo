@@ -24,6 +24,7 @@ from game_elements import (
     yellow,
 )
 from genome import load_latest_genome
+from grid import COLS, ROWS
 from gui_card import (
     CardFlight,
     CardJob,
@@ -108,6 +109,9 @@ class GuiGame:
     popup_hold_frames = 30
     popup_fade_frames = 15
     good_swap_difference = 10
+    deal_flight_time = 0.3
+    deal_interval = 0.08
+    max_deal_time = 2.5
 
     def __init__(self, debug: bool = False):
         self.debug = debug
@@ -360,23 +364,86 @@ class GuiGame:
         self.gen = self.game.play()
         self.msg = next(self.gen)
 
+        # The deal starts after the first draw has positioned the grids.
+        self.deal_pending = True
+        self.dealing: list[tuple[CardFlight, GuiGrid, tuple[int, int]]] = []
+        for grid_view in self.grid_views:
+            grid_view.hidden = {
+                (row, col) for row in range(ROWS) for col in range(COLS)
+            }
+
+    def start_deal(self):
+        """Fly the cards from the deck to the grids, one player at a time."""
+        self.deal_pending = False
+        cells = [
+            (grid_view, (row, col))
+            for row in range(ROWS)
+            for col in range(COLS)
+            for grid_view in self.grid_views
+        ]
+        interval = min(self.deal_interval, self.max_deal_time / len(cells))
+        for index, (grid_view, position) in enumerate(cells):
+            flight = CardFlight(
+                None,
+                self.deck_view,
+                grid_view.card_view(*position),
+                delay=index * interval,
+                duration=self.deal_flight_time,
+            )
+            self.flights.append(flight)
+            self.dealing.append((flight, grid_view, position))
+            if grid_view.grid[position] is not None:
+                grid_view.concealed.add(position)
+        # The first discard card is turned over once everyone has cards.
+        self.flights.append(
+            CardFlight(
+                self.game.discard_pile.top_card,
+                self.deck_view,
+                self.discard_pile_view,
+                reveal=True,
+                delay=len(cells) * interval,
+            )
+        )
+
+    def reveal_starting_cards(self):
+        for grid_view in self.grid_views:
+            for row, col in grid_view.concealed:
+                cell = grid_view.card_view(row, col)
+                grid_view.hidden.add((row, col))
+                self.flights.append(
+                    CardFlight(
+                        grid_view.grid[row, col], cell, cell, reveal=True
+                    )
+                )
+            grid_view.concealed.clear()
+
     @property
     def animating(self) -> bool:
-        return bool(self.flights) or any(
-            grid_view.animating for grid_view in self.grid_views
+        return (
+            self.deal_pending
+            or bool(self.flights)
+            or any(grid_view.animating for grid_view in self.grid_views)
         )
 
     def update_game(self):
         # A huge time step finishes every animation on the next frame.
-        dt = 60.0 if self.debug else self.clock.get_time() / 1000
+        # The cap stops a slow frame, such as card loading, skipping the deal.
+        dt = 60.0 if self.debug else min(0.1, self.clock.get_time() / 1000)
+        if self.deal_pending:
+            return
         for grid_view in self.grid_views:
             grid_view.update(dt)
         for flight in self.flights:
             flight.update(dt)
         self.flights = [flight for flight in self.flights if not flight.done]
+        for flight, grid_view, position in self.dealing:
+            if flight.done:
+                grid_view.hidden.discard(position)
+        self.dealing = [deal for deal in self.dealing if not deal[0].done]
         if not self.flights:
             for grid_view in self.grid_views:
                 grid_view.hidden.clear()
+            self.reveal_starting_cards()
 
         if self.animating:
             return
@@ -804,9 +871,15 @@ class GuiGame:
         pile_bounds = self.deck_rect.union(self.discard_pile_rect).inflate(
             16, 32
         )
+        # While dealing, the counts follow the cards that have left the deck.
+        deck_count = self.game.deck.count
+        discard_count = self.game.discard_pile.count
+        if self.dealing:
+            deck_count += sum(not flight.started for flight in self.flights)
+            discard_count -= incoming
         for rect, label, count in (
-            (self.deck_rect, "Deck", self.game.deck.count),
-            (self.discard_pile_rect, "Discard", self.game.discard_pile.count),
+            (self.deck_rect, "Deck", deck_count),
+            (self.discard_pile_rect, "Discard", discard_count),
         ):
             text = self.game_info_font.render(
                 f"{label}: {count}", True, "black"
@@ -894,6 +967,9 @@ class GuiGame:
                 )
             grid_view.draw(self.screen)
             self.draw_game_info(name, name_rect)
+
+        if self.deal_pending:
+            self.start_deal()
 
         self.draw_hover_highlight()
 
@@ -989,6 +1065,8 @@ class GuiGame:
     def draw_game_status(self):
         if self.game_finished:
             lines = ("Round over.", "Select Show scores.")
+        elif self.deal_pending or self.dealing:
+            lines = ("New round", "Dealing cards...")
         elif isinstance(self.msg, Event) and self.msg.phase in (
             Phase.CARD_DRAWN,
             Phase.CARD_PLACED,

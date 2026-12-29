@@ -319,22 +319,31 @@ class CardFlight:
 
     def __init__(
         self,
-        card: Card,
+        card: Card | None,
         start: GuiCard,
         end: GuiCard,
         *,
         reveal: bool = False,
+        delay: float = 0.0,
+        duration: float | None = None,
     ):
+        """A card of None stays face down; delay postpones the departure."""
         self.card = card
         self.target = end
         self.reveal = reveal
-        self.elapsed = 0.0
+        if duration is not None:
+            self.duration = duration
+        self.elapsed = -delay
         self._start_center = pygame.Vector2(start.rect.center)
         self._end_center = pygame.Vector2(end.rect.center)
         self._start_size = pygame.Vector2(_card_size(start.rect.size))
         self._end_size = pygame.Vector2(_card_size(end.rect.size))
         self._start_angle = start.angle
         self._end_angle = end.angle
+
+    @property
+    def started(self) -> bool:
+        return self.elapsed >= 0
 
     @property
     def done(self) -> bool:
@@ -344,6 +353,8 @@ class CardFlight:
         self.elapsed += dt
 
     def draw(self, screen: pygame.Surface) -> None:
+        if not self.started:
+            return
         progress = min(1.0, self.elapsed / self.duration)
         progress = progress * progress * (3 - 2 * progress)
         size = self._start_size.lerp(self._end_size, progress)
@@ -359,7 +370,7 @@ class CardFlight:
         if self.reveal:
             width *= abs(math.cos(math.pi * progress))
             face_up = progress >= 0.5
-        if face_up:
+        if face_up and self.card is not None:
             surface = _front(
                 self.card.value, self.card.color.value, render_size
             )
@@ -410,6 +421,8 @@ class GuiGrid:
         self._animation: _ColumnAnimation | None = None
         # Positions left empty while a card is flying to or from them.
         self.hidden: set[tuple[int, int]] = set()
+        # Positions shown face down although the card is already revealed.
+        self.concealed: set[tuple[int, int]] = set()
 
     def card_view(self, row: int, col: int) -> GuiCard:
         return self._cards[row][col]
@@ -498,7 +511,9 @@ class GuiGrid:
                 view = self._cards[row][col]
                 view.rect = card_rect(position, row)
                 view.card = card
-                view.face_up = card is not None
+                view.face_up = (
+                    card is not None and (row, col) not in self.concealed
+                )
                 if (row, col) not in self.hidden:
                     view.draw(screen)
 
