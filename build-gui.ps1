@@ -18,6 +18,7 @@ try {
         --specpath build `
         --add-data "$(Join-Path $root 'graphics\background.png'):graphics" `
         --add-data "$(Join-Path $root 'graphics\logo.png'):graphics" `
+        --add-data "$(Join-Path $root 'graphics\app_icon.png'):graphics" `
         --add-data "$(Join-Path $root 'graphics\card_template.svg'):graphics" `
         --add-data "$(Join-Path $root 'graphics\card_back.svg'):graphics" `
         --add-data "${genomes}:genomes" `

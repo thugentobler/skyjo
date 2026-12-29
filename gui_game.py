@@ -116,6 +116,9 @@ class GuiGame:
     def run(self):
         # pygame setup
         pygame.init()
+        icon_path = Path(__file__).parent / "graphics" / "app_icon.png"
+        icon = pygame.image.load(icon_path)
+        pygame.display.set_icon(pygame.transform.smoothscale(icon, (64, 64)))
         self.screen = pygame.display.set_mode((1280, 720))
         self.clock = pygame.time.Clock()
         self.score_ui = pygame_gui.UIManager(

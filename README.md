@@ -20,7 +20,7 @@ visible.
 Run the GUI with `python gui_game.py`. Pass `--debug` to skip the delays before
 and after AI actions: `python gui_game.py --debug`. Mouse presses, keyboard
 presses, screen changes, and window closing are logged with timestamps to the
-terminal.
+terminal. The window icon uses `graphics/app_icon.png`.
 Mouse entries include the name of the button under the pointer, if any.
 In AI setup, type a count into the field or use the arrow buttons or arrow keys,
 then select Continue or press Enter.
