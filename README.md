@@ -99,15 +99,22 @@ The game yields requests for both human and AI decisions. `cli.py` handles
 human input, while `ai.py` answers AI requests using the player's genome.
 `BaselinePlayer` uses a simpler strategy.
 The genome includes weights for creating column pairs, the points removed by a
-completed column, the risk of finishing behind an opponent, and adjusting
-hidden-card expectations from public cards. It also weights the estimated
-advantage of keeping a drawn card versus discarding it and revealing a hidden
-card. Discard values are evaluated against the next player's visible grid;
-unknown cards are estimated rather than inspected.
+completed column, the risk of finishing behind an opponent, progress toward
+revealing the grid, and adjusting hidden-card expectations from public cards.
+Card estimates use face-up grid cards, the top discard, and any drawn card;
+they do not remember cards buried in the discard pile.
+The AI compares the best placement of the top discard with the expected score
+of a deck draw, including its keep-or-discard decision. The draw estimate
+reuses the current reveal estimate for hypothetical cards. Finish risk estimates
+the probability of score doubling using the unseen-card distribution and an
+approximation of each opponent's final turn. Discard values are evaluated
+against the next player's visible grid; unknown cards are estimated rather
+than inspected.
 
-Existing genome files load with new weights set to zero, but corrections to
-gain, matching, reveal, and discard evaluation change the meaning of existing
-weights. Retrain genomes to tune them for the updated decision logic.
+Existing genome files load with missing weights set to zero, except for a small
+default progress weight. Obsolete draw weights are ignored. The new draw and
+finish evaluations change the meaning of existing weights, so retrain genomes
+to tune them for the updated decision logic.
 The terminal shows each drawn card and each player's chosen action or position
 once, including AI turns. It displays the board before every turn and again
 at the end of the game.
@@ -115,9 +122,17 @@ Some genome strategies can repeatedly replace face-up cards and may not finish
 a game; the game does not currently enforce a turn limit.
 
 Run genetic training with `python genetics.py`. Each generation evaluates 50
-genomes against the selected opponent over 200 games each, so it can take a
-while. Progress is printed as each genome finishes. During training only, a
-player that has made 20 consecutive moves without revealing a card must choose
-a face-down card on its next placement if one remains; this prevents stalled
-games and affects the resulting fitness scores. Interactive games keep the
-normal rules.
+genomes over 200 games each, so it can take a while. Candidates face a baseline,
+saved genomes, and, after the first generation, the previous generation's best
+genome. They use the same seeded scenarios and alternate seats. Ties count as
+half a win. Progress is printed as each genome finishes. Active workers also
+report their current game, turn, decision phase, elapsed and estimated remaining
+time, slowest decision, and forfeits or exhausted decks approximately every
+60 seconds between decisions.
+Training logs are shown in the terminal and appended to `training.log` in the
+current working directory.
+The generation seed is printed for reproducibility, and a warning is printed
+before an existing genome file is overwritten. A player that makes
+20 consecutive moves without revealing a card forfeits that training game;
+games that exhaust the deck are scored as ties. No moves are forced, and
+interactive games keep the normal rules.

@@ -100,6 +100,7 @@ class Game:
         self.discard_pile.add_card(self.deck.draw_card())
 
         for player in self.players:
+            player.stalled_turns = 0
             initial_cards = [self.deck.draw_card() for _ in range(12)]
             player.fill_grid(initial_cards)
 
@@ -206,6 +207,7 @@ class Game:
                 raise ValueError("Invalid card position")
 
             row, col = position
+            revealed = player.grid.is_face_down_and_active(row, col)
             if card is None:
                 player.grid.flip_card(row, col)
             else:
@@ -220,6 +222,8 @@ class Game:
                         "position": position,
                     },
                 )
+
+            player.stalled_turns = 0 if revealed else player.stalled_turns + 1
 
             if player.grid.is_column_removable(col):
                 removed_cards = player.grid.remove_column(col)

@@ -1,3 +1,5 @@
+from math import erfc, sqrt
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -18,19 +20,32 @@ def choose_ai(request: Request, game: Game) -> Answer:
             if isinstance(player, BaselinePlayer):
                 take_discard = top_card.value <= 4
             else:
-                values = grid._values()
-                score = (
-                    params.w_topcard * top_card.value
-                    + params.w_count
-                    * np.count_nonzero(values == top_card.value)
-                    + params.w_col_count
-                    * np.count_nonzero(
-                        np.sum(values == top_card.value, axis=0) >= 2
-                    )
-                    + params.w_gain_topcard
-                    * np.max(values - np.full_like(values, top_card.value))
+                distribution = _remaining_cards(game)
+                discard_scores = _placement_scores(
+                    request, game, top_card, distribution
                 )
-                take_discard = score >= params.take_ablagestapel_thresh
+                discard_score = max(
+                    discard_scores[pos]
+                    for pos in np.ndindex(discard_scores.shape)
+                    if grid.is_active(pos[1])
+                )
+                reveal_scores = (
+                    _reveal_scores(request, game, distribution)
+                    if np.any(grid.face_down_and_active)
+                    else None
+                )
+                # Reuse the current reveal estimate for hypothetical draws.
+                deck_score = 0.0
+                for card, probability in distribution:
+                    conditional = _remaining_cards(game, card)
+                    _, score = _draw_choice(
+                        request, game, card, conditional, reveal_scores
+                    )
+                    deck_score += probability * score
+                take_discard = (
+                    discard_score - deck_score
+                    >= params.take_ablagestapel_thresh
+                )
             answer: Answer = (
                 Action.DRAW_FROM_DISCARD
                 if take_discard
@@ -45,42 +60,9 @@ def choose_ai(request: Request, game: Game) -> Answer:
             ):
                 answer = Action.KEEP
             else:
-                card = request.card
-                values = grid._values()
-                distribution = _remaining_cards(game, card)
-                expected_value = _expected_value(distribution)
-                keep_scores = _placement_scores(
-                    request, game, card, expected_value
-                )
-                keep_score = max(
-                    keep_scores[pos]
-                    for pos in np.ndindex(keep_scores.shape)
-                    if grid.is_active(pos[1])
-                )
-                reveal_scores = _reveal_scores(
-                    request, game, distribution, expected_value
-                )
-                reveal_score = max(
-                    reveal_scores[pos]
-                    for pos in np.ndindex(reveal_scores.shape)
-                    if grid.is_face_down_and_active(*pos)
-                )
-                next_grid = _next_grid(game, player)
-                reveal_score -= params.w_gain_next_player * _opponent_gain(
-                    card.value, next_grid, expected_value
-                )
-                score = (
-                    params.w_count * np.count_nonzero(values == card.value)
-                    + params.w_col_count
-                    * np.count_nonzero(
-                        np.sum(values == card.value, axis=0) >= 2
-                    )
-                    + params.w_keep_advantage * (keep_score - reveal_score)
-                )
-                answer = (
-                    Action.KEEP
-                    if score > params.discard_thresh
-                    else Action.DISCARD
+                distribution = _remaining_cards(game, request.card)
+                answer, _ = _draw_choice(
+                    request, game, request.card, distribution
                 )
 
         case Phase.CHOOSE_FACE_DOWN_CARD:
@@ -89,9 +71,7 @@ def choose_ai(request: Request, game: Game) -> Answer:
                 answer = positions[0]
             else:
                 distribution = _remaining_cards(game)
-                score = _reveal_scores(
-                    request, game, distribution, _expected_value(distribution)
-                )
+                score = _reveal_scores(request, game, distribution)
                 answer = max(positions, key=lambda pos: score[pos])
 
         case Phase.CHOOSE_POSITION:
@@ -116,11 +96,9 @@ def choose_ai(request: Request, game: Game) -> Answer:
                     ]
                     answer = face_down[0] if face_down else positions[0]
             else:
-                expected_value = _expected_value(
-                    _remaining_cards(game, request.card)
-                )
+                distribution = _remaining_cards(game, request.card)
                 score = _placement_scores(
-                    request, game, request.card, expected_value
+                    request, game, request.card, distribution
                 )
                 answer = max(positions, key=lambda pos: score[pos])
 
@@ -132,10 +110,54 @@ def choose_ai(request: Request, game: Game) -> Answer:
     return answer
 
 
+def _draw_choice(
+    request: Request,
+    game: Game,
+    card: Card,
+    distribution: list[tuple[Card, float]],
+    reveal_scores: NDArray[np.float64] | None = None,
+) -> tuple[Action, float]:
+    player = request.player
+    grid = player.grid
+    params = player.genome.params
+    expected = _expected_value(distribution)
+    keep_scores = _placement_scores(request, game, card, distribution)
+    keep_score = max(
+        keep_scores[pos]
+        for pos in np.ndindex(keep_scores.shape)
+        if grid.is_active(pos[1])
+    )
+    if not np.any(grid.face_down_and_active):
+        return Action.KEEP, float(keep_score)
+
+    if reveal_scores is None:
+        reveal_scores = _reveal_scores(request, game, distribution)
+    reveal_score = max(
+        reveal_scores[pos]
+        for pos in np.ndindex(reveal_scores.shape)
+        if grid.is_face_down_and_active(*pos)
+    )
+    reveal_score -= params.w_gain_next_player * _opponent_gain(
+        card.value, _next_grid(game, player), expected
+    )
+    values = grid._values()
+    score = (
+        params.w_count * np.count_nonzero(values == card.value)
+        + params.w_col_count
+        * np.count_nonzero(np.sum(values == card.value, axis=0) >= 2)
+        + params.w_keep_advantage * (keep_score - reveal_score)
+    )
+    if score > params.discard_thresh:
+        return Action.KEEP, float(keep_score)
+    return Action.DISCARD, float(reveal_score)
+
+
 def _remaining_cards(
     game: Game, drawn_card: Card | None = None
 ) -> list[tuple[Card, float]]:
-    visible = [card.value for card in game.discard_pile.cards]
+    visible = (
+        [game.discard_pile.top_card.value] if game.discard_pile.count else []
+    )
     for player in game.players:
         values = player.grid._values(False)
         visible.extend(
@@ -205,12 +227,11 @@ def _reveal_scores(
     request: Request,
     game: Game,
     distribution: list[tuple[Card, float]],
-    expected: float,
 ) -> NDArray[np.float64]:
     scores = np.zeros_like(request.player.grid._values())
     for card, probability in distribution:
         scores += probability * _placement_scores(
-            request, game, card, expected, revealing=True
+            request, game, card, distribution, revealing=True
         )
     return scores
 
@@ -219,13 +240,14 @@ def _placement_scores(
     request: Request,
     game: Game,
     card: Card,
-    expected: float,
+    distribution: list[tuple[Card, float]],
     *,
     revealing: bool = False,
 ) -> NDArray[np.float64]:
     player = request.player
     grid = player.grid
     params = player.genome.params
+    expected = _expected_value(distribution)
     matches = grid._match(card)
     completed = grid._col_bonus(card)
     hidden = grid.face_down_and_active
@@ -250,6 +272,12 @@ def _placement_scores(
     )
 
     if not revealing:
+        if np.any(hidden):
+            score -= (
+                max(0.0, params.w_stall)
+                * (player.stalled_turns + 1)
+                * grid.face_up_and_active
+            )
         values = grid._values(False)
         next_grid = _next_grid(game, player)
         opponent_gains: dict[float, float] = {}
@@ -279,17 +307,60 @@ def _placement_scores(
         projected = own_total - expected + card.value
         if completed[row, col]:
             projected -= 3 * card.value
-        opponents = [
-            float(np.nansum(opponent.grid._values(False)))
-            + expected * np.count_nonzero(opponent.grid.face_down_and_active)
-            for opponent in game.players
-            if opponent is not player
-        ]
-        if opponents and projected > 0:
-            score[row, col] -= params.w_finish_risk * max(
-                0.0, projected - min(opponents)
+        if projected > 0:
+            score[row, col] -= (
+                params.w_finish_risk
+                * projected
+                * _finish_loss_probability(
+                    game, player, projected, distribution
+                )
             )
     return score
+
+
+def _finish_loss_probability(
+    game: Game,
+    player: Player,
+    projected: float,
+    distribution: list[tuple[Card, float]],
+) -> float:
+    expected = _expected_value(distribution)
+    variance = sum(
+        probability * (card.value - expected) ** 2
+        for card, probability in distribution
+    )
+    probability_ahead = 1.0
+    for opponent in game.players:
+        if opponent is player:
+            continue
+        grid = opponent.grid
+        values = grid._values(False)
+        hidden_count = int(np.count_nonzero(grid.face_down_and_active))
+        mean = float(np.nansum(values)) + hidden_count * expected
+        active_values = [
+            float(values[row, col])
+            if np.isfinite(values[row, col])
+            else expected
+            for row, col in np.ndindex(values.shape)
+            if grid.is_active(col)
+        ]
+        if active_values:
+            # Approximate the opponent's last turn by its best replacement
+            # after an unseen deck draw; columns and discards may do better.
+            highest = max(active_values)
+            mean -= sum(
+                probability * max(0.0, highest - card.value)
+                for card, probability in distribution
+            )
+        stddev = sqrt(hidden_count * variance)
+        if stddev:
+            probability_behind = 0.5 * erfc(
+                (mean - projected + 0.5) / (sqrt(2.0) * stddev)
+            )
+        else:
+            probability_behind = float(mean < projected)
+        probability_ahead *= 1.0 - probability_behind
+    return 1.0 - probability_ahead
 
 
 def _positions(request: Request) -> list[Position]:

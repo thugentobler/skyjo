@@ -12,6 +12,7 @@ class Player:
         self.grid = Grid()
         self.genome = genome if genome is not None else Genome()
         self.has_score_doubled = False
+        self.stalled_turns = 0
         self.is_user = False
 
     def fill_grid(self, initial_cards: list[Card]):

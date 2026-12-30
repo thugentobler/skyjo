@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sys
+from collections.abc import Callable
 from glob import glob
 from pathlib import Path
 
@@ -9,15 +10,11 @@ from pathlib import Path
 class Params:
     def __init__(self):
         # weights for draw decision making
-        # weight for the top card value
-        self.w_topcard = random.uniform(0, 1)
         # weight for the count of matching cards
         self.w_count = random.uniform(0, 1)
         # weight for the count of matching columns
         self.w_col_count = random.uniform(0, 1)
-        # weight for the gain from taking the top card
-        self.w_gain_topcard = random.uniform(0, 1)
-        # threshold for taking the top card from ablagestapel
+        # minimum advantage required to take the top discard
         self.take_ablagestapel_thresh = random.uniform(0, 1)
 
         # weights for place decision making
@@ -41,6 +38,8 @@ class Params:
         self.w_finish_risk = random.uniform(0, 1)
         # weight for adjusting hidden-card expectations using public cards
         self.w_remaining_value = random.uniform(0, 1)
+        # penalty for consecutive turns without revealing a card
+        self.w_stall = random.uniform(0, 1)
 
         # weights for turn over decision
         # threshold for discarding a drawn card
@@ -67,15 +66,18 @@ class Genome:
     def load(self, filepath: str):
         with open(filepath, "r") as f:
             params_dict = json.load(f)
-        # Reset all params to 0 for backward compatibility
+        # Give older genomes a small incentive to make progress.
         for key in vars(self.params):
-            setattr(self.params, key, 0)
+            setattr(self.params, key, 0.1 if key == "w_stall" else 0)
         # Update with loaded values
         for key, value in params_dict.items():
-            setattr(self.params, key, value)
+            if key in vars(self.params):
+                setattr(self.params, key, value)
 
 
-def load_latest_genome(gen: int | None = None) -> Genome:
+def load_latest_genome(
+    gen: int | None = None, on_load: Callable[[str], None] = print
+) -> Genome:
 
     if getattr(sys, "frozen", False):
         files = glob(str(Path(__file__).parent / "genomes" / "*.json"))
@@ -95,7 +97,7 @@ def load_latest_genome(gen: int | None = None) -> Genome:
         files = [f for f in files if get_generation(f) <= gen]
 
     latest_file = max(files, key=get_generation)
-    print(f"Loading genome from file: {latest_file}")
+    on_load(f"Loading genome from file: {latest_file}")
     genome = Genome()
     genome.load(latest_file)
     return genome
