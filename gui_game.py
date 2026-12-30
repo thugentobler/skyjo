@@ -106,7 +106,7 @@ class ScreenState(Enum):
 
 
 class GuiGame:
-    popup_hold_frames = 30
+    popup_hold_frames = 60
     popup_fade_frames = 15
     good_swap_difference = 10
     deal_flight_time = 0.3
