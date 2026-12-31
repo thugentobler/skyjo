@@ -632,6 +632,9 @@ class GuiGame:
         )
         if isinstance(self.msg, Event) and self.msg.phase == Phase.CARD_DRAWN:
             from_deck = answer == Action.DRAW_FROM_DECK
+            card = self.msg.data["card"]
+            if from_deck and request.player.is_user and card.value == 12:
+                self.show_popup("Da isch au no e Pfund Note!")
             target = (
                 self.drawn_card_view
                 if from_deck and request.player.is_user
@@ -639,7 +642,7 @@ class GuiGame:
             )
             self.flights.append(
                 CardFlight(
-                    self.msg.data["card"],
+                    card,
                     self.deck_view if from_deck else self.discard_pile_view,
                     target,
                     reveal=from_deck,
