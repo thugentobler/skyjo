@@ -18,6 +18,21 @@ building. The executable starts without a console, so terminal logs are not
 visible. The executable and game window use `graphics/app_icon.png` as their
 icon.
 
+## Build the Linux GUI
+
+On Linux, install the project dependencies and PyInstaller, then run:
+
+```sh
+uv sync
+uv pip install --python .venv/bin/python pyinstaller
+bash build-gui-linux.sh
+```
+
+The result is `dist/linux/Skyjo/Skyjo`. Distribute the entire
+`dist/linux/Skyjo` directory; it includes the game, graphics, and the contents
+of `genomes`. Genome JSON files are ignored by Git, so they must be present
+locally before building.
+
 Run the GUI with `python gui_game.py`. Pass `--debug` to finish all animations
 instantly: `python gui_game.py --debug`. Mouse presses, keyboard presses,
 screen changes, and window closing are logged with timestamps to the
